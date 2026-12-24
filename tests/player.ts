@@ -76,8 +76,13 @@ export function play(seed: number, think: number, ideas: number) {
     const exit = [...g.nodes.values()].find(n => n.type === 'exit')!;
     // Early on, save up for an upgrade that is a few minutes away instead of spending it all on pieces.
     const saving = !g.isUnlocked('expander') && UPGRADES.some(u => /val|pulse/.test(u.id) && g.canSeeUpgrade(u.id) && gt(mul(g.gain, 40n), u.price(g.up(u.id))));
-    // First a pinwheel round the Exit, one arm at a time.
-    if (!g.isUnlocked('adder') && !gte(g.gain, 8n)) {
+    // First a Generator on every side of the Exit.
+    if (!g.isUnlocked('inc')) {
+      for (let k = 0; k < 4; k++) { const n = g.isFree(exit.cx - STEP[k][0], exit.cy - STEP[k][1]) && gte(g.total, g.priceOf('generator')) ? g.build('generator', exit.cx - STEP[k][0], exit.cy - STEP[k][1], k) : null; if (n) mine.get(exit.id)!.push(n.id); }
+      continue;
+    }
+    // Then a pinwheel round it, one arm at a time.
+    if (!g.isUnlocked('round') && !gte(g.gain, 8n)) {
       if (g.total !== 0n && !g.count('inc') && gte(g.total, 4n)) clear(exit.id);
       for (let k = 0; k < 4; k++) {
         const [gx, gy] = [[-1, -1], [1, -1], [1, 1], [-1, 1]][k], [ix, iy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][k];

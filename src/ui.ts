@@ -574,12 +574,11 @@ export class UI {
     if (g.loop) return 'Going round and round! These numbers would never stop. Turn, move or remove a piece on the red path to fix it';
     if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
     if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
-    if (!gte(g.peak, 4n)) return 'Every ⏱ makes numbers!';
-    if (g.nodes.size === 2 && gte(g.total, g.priceOf('inc'))) return 'Try an Incrementer! Numbers turn the corner inside it';
+    if (!g.isUnlocked('inc')) return gte(g.peak, 4n) ? `Put a Generator on every side of the ★ to make ${fmt(g.goal)}!` : 'Every ⏱ makes numbers!';
+    if (!g.isUnlocked('round')) return g.count('inc') ? `Make ${fmt(g.goal)} ★/⏱ to win something new!` : 'Try an Incrementer! Numbers turn the corner inside it';
+    if (!g.isUnlocked('stacker')) return g.chunks.size === 1 ? 'Round Up goes straight on, so it needs more room. Tap some land next door to buy it!' : `Make ${fmt(g.goal)} ★/⏱ to win something new!`;
     const box = g.opened ? null : [...g.nodes.values()].find(n => n.type === 'box');
     if (box) return `The puzzle box wants ${this.wants(box)}`;
-    if (!g.isUnlocked('adder')) return `Make ${fmt(g.goal)} ★/⏱ to win something new!`;
-    if (g.chunks.size === 1) return 'An Adder needs more room. Tap some land next door to buy it!';
     return '';
   }
 
@@ -624,7 +623,7 @@ export class UI {
     }
     for (const [group, head] of this.heads) if (hasLevel(group)) put(head, `${NODES[group].name} · level ${levelOf(group, g.up)}`);
     for (const [group, box] of this.groups) box.hidden = !FOR_SALE.some(u => u.group === group && g.onSale(u)) || (isBasic(group as Basic) && !g.isUnlocked(group as Basic));
-    $('treeBtn').hidden = !FOR_SALE.some(u => g.up(u.id) || g.onSale(u)); // one less thing to look at until there is something in it
+    $('treeBtn').hidden = !FOR_SALE.some(u => g.up(u.id) || (g.onSale(u) && gte(g.peak, u.price(0)))); // one less thing to look at until there is something in it
     $('treeBtn').classList.toggle('ready', ready > 0);
     $('treeCount').hidden = !ready; put($('treeCount'), `${ready}`);
     if (this.view.sel?.kind === 'node' && !g.nodes.has(this.view.sel.id)) this.view.sel = null;

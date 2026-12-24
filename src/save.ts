@@ -3,7 +3,7 @@ import { ACHIEVEMENTS } from './achievements';
 import { GNode, Game } from './game';
 import { Num, add, gt, gte, parseNum, pow10 } from './num';
 
-export const SAVE_VERSION = 20;
+export const SAVE_VERSION = 21;
 /** The order things were won in up to version 16. */
 const WAS = ['adder', 'generator.val', 'stacker', 'pulse', 'splitter', 'inc.val', 'round', 'stacker.val', 'crit.chance', 'multiplier', 'land', 'expander', 'round.val', 'crit.bonus', 'expo'];
 /** And in version 17. */
@@ -12,6 +12,8 @@ const WAS17 = ['adder', 'generator.val', 'stacker', 'crit.chance', 'pulse', 'inc
 const WAS18 = ['adder', 'generator.val', 'round', 'stacker', 'crit.chance', 'pulse', 'inc.val', 'round.val', 'splitter', 'stacker.val', 'crit.bonus', 'multiplier', 'expander', 'land', 'expo'];
 /** And in version 19. */
 const WAS19 = ['crit.chance', 'adder', 'generator.val', 'round', 'stacker', 'pulse', 'inc.val', 'round.val', 'splitter', 'stacker.val', 'crit.bonus', 'multiplier', 'expander', 'land', 'expo'];
+/** And in version 20. Incrementers were there from the start. */
+const WAS20 = ['crit.chance', 'generator.val', 'adder', 'round', 'stacker', 'pulse', 'inc.val', 'round.val', 'splitter', 'stacker.val', 'crit.bonus', 'multiplier', 'expander', 'land', 'expo'];
 /** Achievements that have since been made harder. Whoever earned the old one keeps it, and its coins. */
 const RENAMED: Record<string, string> = { land12: 'land45', land20: 'land45', land40: 'land60', chest8: 'chest10', chest12: 'chest15', far4: 'far5', far6: 'far8' };
 const KEY = 'number-factory.save';
@@ -24,7 +26,7 @@ interface Common {
 interface Old extends Common { v: 1 | 2 | 3 | 4; nodes: { spent: string }[] }
 /** Before version 7 there could be Power Plants next to the Exit. Version 5 called Generators "constant" and sold new pieces as upgrades. */
 interface Save extends Common {
-  v: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20; seed: number;
+  v: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21; seed: number;
   /** Special pieces found, boxes opened, and the puzzle on each box still shut, by land. Before version 8 every box was a chest. Version 8 boxes counted down, and there were no chests past the first. */
   found?: Special[]; opened?: number; boxes?: string[] | Record<string, string | number>; best?: string; wish?: string[];
   /** Things won, and the goal for the next. Before version 12 pieces came at a fixed best, and upgrades were always for sale. */
@@ -36,7 +38,7 @@ interface Save extends Common {
 }
 
 /** The best pulse that won each piece before version 12. */
-const ONCE: Partial<Record<NodeType, Num>> = { adder: 5n, stacker: 10n, splitter: 15n, round: 25n, multiplier: 50n, expander: 100n, expo: pow10(48) };
+const ONCE: Partial<Record<NodeType, Num>> = { inc: 0n, adder: 5n, stacker: 10n, splitter: 15n, round: 25n, multiplier: 50n, expander: 100n, expo: pow10(48) };
 
 const landOf = (n: GNode) => `${Math.floor(n.cx / CHUNK)},${Math.floor(n.cy / CHUNK)}`;
 
@@ -56,7 +58,7 @@ export function toText(g: Game, now = Date.now()): string {
 /** Throws if the text isn't a usable save. */
 export function fromText(text: string): { game: Game; at: number } {
   const raw = JSON.parse(text), s = (raw?.v === 5 ? JSON.parse(text.replace(/"constant(?=[".])/g, '"generator')) : raw) as Old | Save;
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(s?.v)) throw new Error('Unknown save version');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].includes(s?.v)) throw new Error('Unknown save version');
   // Older layouts don't work with today's pieces. Keep the land, total and any upgrades
   // that still exist, and refund every piece.
   const now = 'seed' in s, boxed = now && s.v >= 8 ? s : null;
@@ -92,15 +94,15 @@ export function fromText(text: string): { game: Game; at: number } {
   if (now && s.v >= 12) {
     const won = Math.floor(Number(s.won) || 0);
     // Version 16 put critical chance before the Multiplier, and critical bonus before the Exponentiator.
-    g.won = Math.max(0, Math.min(TRACK.length, s.v >= 16 || won <= 8 ? won : won === 13 ? 15 : won + 1));
-    // Versions 17 and 19 put criticals first, 18 Round Up, and 20 Generator levels before the Adder. Whoever had something keeps it, and gets what now comes before it.
-    if (s.v < 20) { const was = s.v < 17 ? WAS : s.v < 18 ? WAS17 : s.v < 19 ? WAS18 : WAS19, had = was.slice(0, g.won); next = was[g.won]; hadRound ||= had.includes('round'); g.won = TRACK.reduce((most, w, i) => (had.includes(w.piece ?? w.upgrade!) ? i + 1 : most), 0); }
+    g.won = Math.max(0, Math.min(s.v >= 21 ? TRACK.length : WAS.length, s.v >= 16 || won <= 8 ? won : won === 13 ? 15 : won + 1));
+    // Versions 17 and 19 put criticals first, 18 Round Up, and 20 Generator levels before the Adder. In 21 only what changes the numbers is won. Whoever had something keeps it, and gets what now comes before it.
+    if (s.v < 21) { const was = s.v < 17 ? WAS : s.v < 18 ? WAS17 : s.v < 19 ? WAS18 : s.v < 20 ? WAS19 : WAS20, had = [...(g.won || gte(g.best, 4n) || s.nodes.some(n => n.type === 'inc') ? ['inc'] : []), ...was.slice(0, g.won)]; next = was[g.won]; hadRound ||= had.includes('round'); g.won = TRACK.reduce((most, w, i) => (had.includes(w.piece ?? w.upgrade!) ? i + 1 : most), 0); }
   }
   // Nothing anyone already has is taken away, nor anything that comes before it.
   else { hadRound ||= gte(g.best, ONCE.round!); TRACK.forEach(({ piece, upgrade }, i) => { if (piece ? gte(g.best, ONCE[piece]!) || s.ups[piece] || (now && s.nodes.some(n => n.type === piece)) : g.up(upgrade!)) g.won = i + 1; }); }
   // Before version 18 Round Up started at 10, which is now its second level.
   if (s.v < 18 && (hadRound || g.up('round.val'))) g.ups['round.val'] = g.up('round.val') + 1;
-  const to = TRACK[g.won], goal = now && s.v >= 12 && s.goal && (s.v >= 20 || (to && next === (to.piece ?? to.upgrade) && !(s.v < 16 && (s.won === 8 || s.won === 12)))) ? parseNum(s.goal) : 0n;
+  const to = TRACK[g.won], goal = now && s.v >= 12 && s.goal && (s.v >= 21 || (to && next === (to.piece ?? to.upgrade) && !(s.v < 16 && (s.won === 8 || s.won === 12)))) ? parseNum(s.goal) : 0n;
   // Goals were once set higher, so a saved one is only kept if it is no harder than today's.
   g.goal = goalFor(g.won, g.best);
   if (gt(goal, 0n) && gt(g.goal, goal)) g.goal = goal;
