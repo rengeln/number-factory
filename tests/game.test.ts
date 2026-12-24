@@ -268,8 +268,10 @@ test('pieces are won by what one pulse makes, and kept', () => {
   g.ups['generator.val'] = 3; g.solve();
   run(g, 5.1);
   expect([g.best, g.isUnlocked('adder')]).toEqual([4n, false]); // plenty in the bank doesn't count
-  g.ups['generator.val'] = 4; g.solve();
+  g.ups['generator.val'] = 7; g.solve();
   expect(g.isUnlocked('adder')).toBe(false); // not until it pulses
+  run(g, 5.1);
+  expect([g.canSeeUpgrade('generator.val'), g.isUnlocked('adder')]).toEqual([true, false]); // one thing at a time
   run(g, 5.1);
   expect([g.isUnlocked('adder'), g.isUnlocked('stacker'), g.canSeeUpgrade('adder.cheap')]).toEqual([true, false, false]) // Adder upgrades come from boxes;
   g.remove(only(g, 'generator').id); run(g, 5.1);
@@ -281,12 +283,22 @@ test('however big a jump, only one thing is won, and the next always takes more'
   const g = Game.fresh(1), gen = only(g, 'generator');
   g.rotate(gen.id); g.ups['generator.val'] = 999; g.solve(); // 1000 a pulse
   run(g, 60);
-  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('generator.val')]).toEqual([3, 1500n, false, true]);
+  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('generator.val')]).toEqual([3, 1100n, false, true]);
   const back = fromText(toText(g)).game;
-  expect([back.won, back.goal]).toEqual([3, 1500n]);
+  expect([back.won, back.goal]).toEqual([3, 1100n]);
   g.ups['generator.val'] = 1499; g.solve(); run(g, 60);
-  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('pulse')]).toEqual([4, 2300n, true, false]);
+  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('pulse')]).toEqual([4, 1700n, true, false]);
   expect([goalFor(0, 0n), goalFor(1, 3n), goalFor(2, 5n), goalFor(3, 8n)]).toEqual([3n, 5n, 8n, 12n]); // steady play gets the usual goals
+});
+test('doing well early does not put the Stacker out of reach, in factories already saved too', () => {
+  const g = Game.fresh(1); g.won = winsFor('stacker') - 1; g.best = 25n; g.total = 400n; g.goal = 37n; g.ups = { 'generator.val': 1 };
+  const back = fromText(toText(g)).game;
+  expect([goalFor(back.won, 18n), goalFor(back.won, 25n), back.goal]).toEqual([20n, 27n, 27n]);
+  back.best = 26n; expect(fromText(toText(back)).game.goal).toBe(27n); // and it doesn't creep up
+  // One more Round Up on one of four sides that make 6 is enough.
+  const up = (id: string) => back.up(id), run = (...ts: NodeType[]) => ts.reduce((v, t) => NODES[t].make([v], up).val, NODES.generator.make([], up).val);
+  expect([run('round', 'inc'), run('round', 'inc', 'round')]).toEqual([6n, 10n]);
+  expect(piecePrice('round', 4, up)).toBe(320n);
 });
 test('factories from before upgrades were won keep every piece and upgrade they had', () => {
   const old = (best: string, ups = {}) => fromText(JSON.stringify({ v: 11, at: 1, owner: 'A', seed: 1, total: '1', peak: '900', biggest: '1', best, chunks: ['0,0'], ups, found: [], opened: 0, boxes: {}, nodes: [] })).game;
@@ -774,19 +786,28 @@ test('nobody loses a piece or upgrade when criticals become the first upgrade', 
     const g = Game.fresh(1); g.won = won; g.best = 50n; g.goal = 75n; g.ups = { 'round.val': 2 };
     const back = fromText(toText(g).replace(/"v":\d+/, '"v":18')).game;
     // Whoever was past criticals already is just where they were. Anyone earlier gets them too.
-    expect([back.won, back.up('round.val')]).toEqual([won && won < 5 ? won + 1 : won, 2]);
+    expect([back.won, back.up('round.val')]).toEqual([won === 1 ? 3 : won && won < 5 ? won + 1 : won, 2]);
+    expect(fromText(toText(back)).game.won).toBe(back.won);
+  }
+});
+test('nobody loses the Adder when Generator levels come before it', () => {
+  expect(TRACK.slice(0, 5).map(w => [Number(w.at), w.piece ?? w.upgrade])).toEqual([[3, 'crit.chance'], [5, 'generator.val'], [8, 'adder'], [12, 'round'], [20, 'stacker']]);
+  for (let won = 0; won <= TRACK.length; won++) {
+    const g = Game.fresh(1); g.won = won; g.best = 7n; g.goal = 8n;
+    const back = fromText(toText(g).replace(/"v":\d+/, '"v":19')).game;
+    expect(back.won).toBe(won === 2 ? 3 : won); // had the Adder, so gets Generator levels too
     expect(fromText(toText(back)).game.won).toBe(back.won);
   }
 });
 test('version 15 factories keep what they won, and swap far-away power for something else', () => {
   const old = (won: number, extra = {}, nodes: object[] = []) => fromText(JSON.stringify({ v: 15, at: 1, owner: 'A', seed: 1, total: '100', peak: '9000000000', biggest: '1', best: '5000', chunks: ['0,0'], ups: {}, found: [], opened: 0, boxes: {}, won, goal: '10000000', nodes, ...extra })).game;
   const sale = (g: Game) => ['crit.chance', 'round.val', 'crit.bonus'].map(id => g.canSeeUpgrade(id));
-  expect([sale(old(8)), old(8).goal, old(8).isUnlocked('multiplier')]).toEqual([[true, true, false], 7500n, false]);
+  expect([sale(old(8)), old(8).goal, old(8).isUnlocked('multiplier')]).toEqual([[true, true, false], 5500n, false]);
   expect([sale(old(9)), old(9).isUnlocked('multiplier'), old(9).isUnlocked('expander')]).toEqual([[true, true, true], true, false]);
   expect([sale(old(11)), old(11).isUnlocked('expander'), old(11).goal]).toEqual([[true, true, true], true, 10n ** 48n]);
   expect([sale(old(12)), old(12).isUnlocked('expo')]).toEqual([[true, true, true], false]);
   expect([sale(old(13)), old(13).isUnlocked('expo')]).toEqual([[true, true, true], true]);
-  expect([old(1).goal, old(2).goal]).toEqual([10_000_000n, 7500n]); // a goal is left alone if it is still for the same thing
+  expect([old(1).goal, old(2).goal]).toEqual([5500n, 5500n]); // a goal set far too high comes down
   const g = old(11, { ups: { 'plants.far': 2, 'adder.way': 1 } });
   expect([g.ups, g.found]).toEqual([{ 'adder.way': 1, 'round.val': 1 }, ['seven', 'copier']]);
   expect(old(11, {}, [{ id: 1, type: 'expander', cx: 0, cy: 0, rot: 0, spent: '40' }]).running).toBe(true);

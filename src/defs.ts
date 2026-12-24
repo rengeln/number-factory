@@ -161,10 +161,10 @@ export interface Win { at: Num; piece?: Basic; upgrade?: string }
  */
 export const TRACK: Win[] = [
   { at: 3n, upgrade: 'crit.chance' },
-  { at: 5n, piece: 'adder' },
-  { at: 8n, upgrade: 'generator.val' },
+  { at: 5n, upgrade: 'generator.val' },
+  { at: 8n, piece: 'adder' },
   { at: 12n, piece: 'round' }, // the first piece that goes straight on
-  { at: 18n, piece: 'stacker' },
+  { at: 20n, piece: 'stacker' },
   { at: 30n, upgrade: 'pulse' },
   { at: 50n, upgrade: 'inc.val' },
   { at: 85n, upgrade: 'round.val' },
@@ -180,10 +180,10 @@ const PLACE = new Map(TRACK.map((w, i) => [w.piece ?? w.upgrade!, i]));
 PLACE.set('away', PLACE.get('pulse')!); // comes along with Faster ⏱
 /** How many things must be won to have this piece or upgrade. Lower costs and extra ways in or out come along with their piece's levels. */
 export const winsFor = (id: string) => (PLACE.get(id) ?? (id.includes('.') ? PLACE.get(`${id.split('.')[0]}.val`) : undefined) ?? -1) + 1;
-/** What a pulse must make for the next win. Always at least half as much again as the best so far, so one big jump can't win several things in a row. The first three are fixed: past 8 there would be no way on. */
+/** What a pulse must make for the next win. Always at least a tenth more than the best so far, so one big jump can't win several things in a row. Any more than that punishes doing well. The first three are fixed: past 8 there would be no way on. */
 export function goalFor(won: number, best: Num): Num {
   if (won >= TRACK.length) return 0n;
-  const at = TRACK[won].at, more = div(mul(best, 3n), 2n);
+  const at = TRACK[won].at, more = div(mul(best, 11n), 10n);
   if (gte(at, more) || gte(8n, at)) return at;
   if (isBig(more)) return more;
   const round = 10n ** BigInt(Math.max(0, more.toString().length - 2)); // two digits, so it is easy to read
