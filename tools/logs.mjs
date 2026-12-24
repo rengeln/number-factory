@@ -1,8 +1,12 @@
 // Reads playtest logs out of emails: npm run logs -- emails.txt more.txt
 // Paste as many emails as you like into a file. Only the parts from [NF1 to END] are read.
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const TRACK = [...readFileSync(new URL('../src/defs.ts', import.meta.url), 'utf8').split('export const TRACK')[1].split('];')[0].matchAll(/(?:piece|upgrade): '([^']+)'/g)].map(m => m[1]);
+const root = new URL('..', import.meta.url), trackIn = defs => [...defs.split('export const TRACK')[1].split('];')[0].matchAll(/(?:piece|upgrade): '([^']+)'/g)].map(m => m[1]);
+const TRACK = trackIn(readFileSync(new URL('src/defs.ts', root), 'utf8'));
+/** The order things were won in, in the version a log came from. */
+const trackOf = game => { try { return /^[0-9a-f]{7}$/.test(game) ? trackIn(execFileSync('git', ['show', `${game}:src/defs.ts`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) : TRACK; } catch { return TRACK; } };
 const NAMES = 'id game screen days open active visits best won size land stops quiet awards coins spare boxes items'.split(' ');
 const logs = new Map();
 for (const file of process.argv.slice(2)) for (const [, body] of readFileSync(file, 'utf8').matchAll(/\[NF1([\s\S]*?)END\]/g)) {
@@ -25,7 +29,8 @@ console.log('Times are minutes with the game open. "before" means it happened be
 row('', [...all.map(l => l.id), 'middle', 'reached']);
 row('version', all.map(l => l.game)); row('screen', all.map(l => l.screen)); row('minutes open', all.map(l => min(l.open))); row('minutes touching', all.map(l => min(l.active)));
 row('visits', all.map(l => l.visits.split(':')[0])); row('best, in zeros', all.map(l => l.best)); row('achievements', all.map(l => l.awards));
-times('Won', TRACK.map((id, i) => [id, all.map(l => (l.won || '').split(',').filter(Boolean)[i])]));
+const won = all.map(l => { const order = trackOf(l.game); return Object.fromEntries((l.won || '').split(',').filter(Boolean).map((t, i) => [order[i], t])); });
+times('Won', TRACK.map(id => [id, won.map(w => w[id])]));
 const sizes = all.map(l => pairs(l.size)), land = all.map(l => pairs(l.land.split(':').slice(1).join(':')));
 const keys = list => [...new Set(list.flatMap(Object.keys))];
 times('Biggest pulse', keys(sizes).sort((a, b) => a - b).map(z => [`10^${z}`, sizes.map(s => s[z]?.[0])]));

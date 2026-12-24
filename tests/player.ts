@@ -31,7 +31,7 @@ export function play(seed: number, think: number, ideas: number) {
     const used = new Set<string>();
     while (steps.length < max && open(cx, cy) && !used.has(`${cx},${cy}`)) {
       const pick = rnd(10), grow = g.isUnlocked('expander') && budget >= powerOf('expander') && rnd(10) < 7; steps.push({ cx, cy, dir, grow }); used.add(`${cx},${cy}`);
-      const back = pick < 5 || !g.isUnlocked('stacker') ? 1 : pick < 8 || !g.isUnlocked('round') ? 3 : 0; // came from: right for a left turn, and so on
+      const on = g.isUnlocked('round'), back = !g.isUnlocked('stacker') ? (on && pick < 5 ? 0 : 3) : pick < 5 ? 1 : pick < 8 || !on ? 3 : 0; // came from: right for a left turn, and so on
       if (back === 1 && grow) budget -= powerOf('expander');
       dir = (dir + back) % 4; // the direction the number was heading before this square
       cx -= STEP[dir][0]; cy -= STEP[dir][1];
@@ -77,7 +77,7 @@ export function play(seed: number, think: number, ideas: number) {
     // Early on, save up for an upgrade that is a few minutes away instead of spending it all on pieces.
     const saving = !g.isUnlocked('expander') && UPGRADES.some(u => /val|pulse/.test(u.id) && g.canSeeUpgrade(u.id) && gt(mul(g.gain, 40n), u.price(g.up(u.id))));
     // First a pinwheel round the Exit, one arm at a time.
-    if (!g.isUnlocked('stacker') && !gte(g.gain, 8n)) {
+    if (g.won < 2 && !gte(g.gain, 8n)) {
       if (g.total !== 0n && !g.count('inc') && gte(g.total, 4n)) clear(exit.id);
       for (let k = 0; k < 4; k++) {
         const [gx, gy] = [[-1, -1], [1, -1], [1, 1], [-1, 1]][k], [ix, iy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][k];

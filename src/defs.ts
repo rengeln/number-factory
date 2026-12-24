@@ -37,10 +37,10 @@ const trick = (won: boolean, x: Num, times: Num, name: string) => (won ? { val: 
 const sum = (v: Num[]) => v.reduce(add, 0n as Num);
 /** Pieces with a number on them. That number, or how often it has gone up, is their level, and it never stops going up. */
 export const LEVELED = ['generator', 'inc', 'stacker', 'round'] as const;
-/** The number on a Generator, Incrementer, Stacker or Round Up, after upgrades. Round Up goes 10, 20, 50, 100, 200, 500 and so on. */
+/** The number on a Generator, Incrementer, Stacker or Round Up, after upgrades. Round Up goes 5, 10, 20, 50, 100, 200, 500 and so on. */
 export const value = (t: (typeof LEVELED)[number], up: Up): Num => {
   const l = up(`${t}.val`);
-  return t === 'round' ? mul([1n, 2n, 5n][l % 3], pow10(1 + Math.floor(l / 3))) : BigInt((t === 'stacker' ? 2 : 1) + l);
+  return t === 'round' ? mul([5n, 10n, 20n][l % 3], pow10(Math.floor(l / 3))) : BigInt((t === 'stacker' ? 2 : 1) + l);
 };
 /** Up to the next multiple. One that is there already stays put, just like at school. */
 const roundUp = (x: Num, to: Num): Num => (gt(to, x) ? to : isBig(x) || isBig(to) ? x : num(((x + to - 1n) / to) * to));
@@ -143,7 +143,7 @@ export const outsOf = (t: NodeType, up: Up) => [...NODES[t].outs, ...extra(t, 'o
 export const labelOf = (t: NodeType, up: Up) => { const l = NODES[t].label; return typeof l === 'string' ? l : l(up); };
 export const aboutOf = (t: NodeType, up: Up) => { const a = NODES[t].about; return typeof a === 'string' ? a : a(up); };
 
-export const BASICS: Basic[] = ['generator', 'inc', 'adder', 'stacker', 'splitter', 'round', 'multiplier', 'expander', 'expo'];
+export const BASICS: Basic[] = ['generator', 'inc', 'adder', 'round', 'stacker', 'splitter', 'multiplier', 'expander', 'expo'];
 export const SPECIALS: Special[] = ['prime', 'concat', 'mirror', 'copier', 'seven', 'square', 'entangler', 'charger'];
 /** Special pieces that come more than one at a time, from a chest or the Shop. */
 const PACKS: Partial<Record<Special, number>> = { entangler: 2 };
@@ -162,18 +162,18 @@ export interface Win { at: Num; piece?: Basic; upgrade?: string }
 export const TRACK: Win[] = [
   { at: 5n, piece: 'adder' },
   { at: 8n, upgrade: 'generator.val' },
-  { at: 12n, piece: 'stacker' },
-  { at: 18n, upgrade: 'crit.chance' },
-  { at: 28n, upgrade: 'pulse' },
-  { at: 42n, upgrade: 'inc.val' },
-  { at: 65n, piece: 'splitter' },
-  { at: 100n, upgrade: 'crit.bonus' },
-  { at: 160n, upgrade: 'stacker.val' },
-  { at: 270n, piece: 'round' },
-  { at: 700n, piece: 'multiplier' },
-  { at: 1300n, upgrade: 'land' },
+  { at: 12n, piece: 'round' }, // the first piece that goes straight on
+  { at: 18n, piece: 'stacker' },
+  { at: 28n, upgrade: 'crit.chance' },
+  { at: 42n, upgrade: 'pulse' },
+  { at: 65n, upgrade: 'inc.val' },
+  { at: 100n, upgrade: 'round.val' },
+  { at: 160n, piece: 'splitter' },
+  { at: 270n, upgrade: 'stacker.val' }, // later than this and everything waits for it
+  { at: 700n, upgrade: 'crit.bonus' },
+  { at: 1300n, piece: 'multiplier' },
   { at: 2500n, piece: 'expander' },
-  { at: 10_000_000n, upgrade: 'round.val' },
+  { at: 10_000_000n, upgrade: 'land' },
   { at: pow10(48), piece: 'expo' },
 ];
 const PLACE = new Map(TRACK.map((w, i) => [w.piece ?? w.upgrade!, i]));
@@ -332,7 +332,7 @@ export function puzzleNumber(recipe: string, up: Up): Num {
 export function primeBlock(up: Up, rounds = true): number {
   const g = Number(value('generator', up));
   let a = g;
-  for (let b of [Number(value('inc', up)), rounds ? 10 ** (1 + Math.floor(up('round.val') / 3)) * [1, 2, 5][up('round.val') % 3] : 0]) while (b) [a, b] = [b, a % b];
+  for (let b of [Number(value('inc', up)), rounds ? 10 ** Math.floor(up('round.val') / 3) * [5, 10, 20][up('round.val') % 3] : 0]) while (b) [a, b] = [b, a % b];
   return a > 1 && !isPrime(BigInt(g)) ? a : 0;
 }
 
@@ -341,7 +341,7 @@ export function primeBlock(up: Up, rounds = true): number {
 const BOX_PRIZES = [['plants.power', 'adder.twins', 'multiplier.way'], ['plants.power', 'expander.way', 'multiplier.ten']];
 /** What each treasure chest holds, in the order they are opened, wherever they are. Pieces that help with small numbers come first. Entanglers wait until there is a lot of land to reach across: about 13 pieces by the fifth chest. */
 export const CHEST_PRIZES = [
-  'seven', 'mirror', 'coins', 'copier', 'entangler', 'square', 'adder.way', 'prime', 'charger', 'concat', 'coins', 'seven.more', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'coins', 'plants.need',
+  'seven', 'copier', 'coins', 'mirror', 'entangler', 'square', 'adder.way', 'prime', 'charger', 'concat', 'coins', 'seven.more', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'coins', 'plants.need',
   'multiplier.cheap', 'copier.twice', 'expander.cheap', 'splitter.twice', 'coins', 'plants.need', 'copier', 'expander.cube', 'concat.best', 'plants.need', 'expo.ten', 'expo.twice',
 ];
 /** Coins in the nth chest that holds coins, counting from 0. */
@@ -397,7 +397,7 @@ export const UPGRADES: UpgradeDef[] = [
   cheap('inc'),
   level('stacker', 3.5, 1.8, v => `Stackers multiply by ${v}`),
   cheap('stacker'),
-  level('round', 4.7, 6, v => `Round up to the next ${short(BigInt(v))}`),
+  { ...level('round', 0, 0, v => `Round up to the next ${short(BigInt(v))}`), price: l => (l ? endless(4.7, 6)(l - 1) : nice(2.8)) }, // from 5 to 10 is a small step
   cheap('round'),
 
   // Puzzle boxes
