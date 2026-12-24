@@ -401,7 +401,7 @@ export class Game {
       n.ins.forEach((_, port) => { const s = source.get(`${n!.id}.${port}`); if (s && s.made !== null) use(s); });
     }
     this.running = !this.hole && !this.short;
-    if (this.hole && !this.up('hole')) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is a keepsake
+    if (this.hole && !this.up('hole')) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is kept, and from then on Entanglers multiply
   }
 
   // ---- Running ----

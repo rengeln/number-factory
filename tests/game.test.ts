@@ -562,11 +562,11 @@ test('every Entangler makes the sum of what goes into all of them', () => {
   put(g, 'generator', -3, -6);
   expect([a.made, b.made, c.made, c.got]).toEqual([8n, 8n, 8n, [null]]);
   g.ups['generator.val'] = 4; g.solve(); expect([a.made, c.made]).toEqual([12n, 12n]);
-  g.ups['entangler.times'] = 1; g.solve(); expect([a.made, b.made, c.made]).toEqual([35n, 35n, 35n]); // the one with nothing going in is left out
+  g.ups.hole = 1; g.solve(); expect([a.made, b.made, c.made]).toEqual([35n, 35n, 35n]); // the one with nothing going in is left out
   g.remove(b.id); expect([a.made, c.made]).toEqual([7n, 7n]);
 });
 test('feeding an Entangler into an Entangler makes a black hole, which stops everything until it is fixed', () => {
-  const g = rich(), exit = only(g, 'exit'); g.found.push('entangler', 'seven');
+  const g = rich(), exit = only(g, 'exit'); g.found.push('entangler', 'seven', 'seven');
   put(g, 'seven', exit.cx, exit.cy - 1); expect([g.running, g.gain]).toEqual([true, 7n]);
   const src = put(g, 'seven', -7, -6), a = put(g, 'entangler', -6, -6), far = put(g, 'entangler', 5, 5);
   expect([g.hole, g.up('hole'), a.made, far.made]).toEqual([false, 0, 7n, 7n]);
@@ -580,6 +580,7 @@ test('feeding an Entangler into an Entangler makes a black hole, which stops eve
   for (let i = 0; i < 3; i++) g.rotate(far.id);
   expect([g.hole, g.up('hole'), g.events.filter(e => e.kind === 'hole').length]).toEqual([true, 1, 1]); // only one to keep
   g.remove(far.id); expect(g.running).toBe(true);
+  const two = put(g, 'entangler', 5, 5); put(g, 'seven', 4, 5); expect([a.made, two.made]).toEqual([49n, 49n]); // and now they multiply
 });
 test('an Entangler that feeds itself is a black hole too', () => {
   const g = rich(); put(g, 'entangler', 5, 5);

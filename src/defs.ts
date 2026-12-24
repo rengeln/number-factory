@@ -113,9 +113,9 @@ export const NODES: Record<NodeType, NodeDef> = {
     name: 'Lucky Seven', color: '#c98a00', dark: '#855a00', ins: [], outs: [E, S, W, N], label: up => `${sevens(up)}`, about: up => `Makes ${sevens(up)} on every side`, make: (_, up) => flat(sevens(up)),
   },
   entangler: { // straight on. What it makes is worked out from every Entangler at once: see solve()
-    name: 'Entangler', color: '#a746c9', dark: '#6b2585', ins: [W], outs: [E], label: up => (up('entangler.times') ? 'LINK ×' : 'LINK +'),
-    about: up => `Entanglers ${up('entangler.times') ? 'multiply' : 'add'} all their numbers together, however far apart. Every one makes the answer`,
-    make: (got, up) => flat(up('entangler.times') ? got.reduce(mul, 1n as Num) : sum(got)),
+    name: 'Entangler', color: '#a746c9', dark: '#6b2585', ins: [W], outs: [E], label: up => (up('hole') ? 'LINK ×' : 'LINK +'),
+    about: up => `Entanglers ${up('hole') ? 'multiply' : 'add'} all their numbers together, however far apart. Every one makes the answer`,
+    make: (got, up) => flat(up('hole') ? got.reduce(mul, 1n as Num) : sum(got)),
   },
   charger: { // straight on. The doubling is in solve()
     name: 'Supercharger', color: '#2f5fe0', dark: '#1a3a99', ins: [W], outs: [E], label: '⚡ ×2',
@@ -340,7 +340,7 @@ export function primeBlock(up: Up, rounds = true): number {
 const BOX_PRIZES = [['plants.power', 'adder.twins', 'multiplier.way'], ['plants.power', 'expander.way', 'multiplier.ten']];
 /** What each treasure chest holds, in the order they are opened, wherever they are. Pieces that help with small numbers come first. */
 export const CHEST_PRIZES = [
-  'seven', 'entangler', 'mirror', 'copier', 'square', 'adder.way', 'prime', 'charger', 'seven.more', 'concat', 'splitter.cheap', 'mirror.best', 'entangler.times', 'adder.cheap', 'plants.need',
+  'seven', 'entangler', 'mirror', 'copier', 'square', 'adder.way', 'prime', 'charger', 'seven.more', 'concat', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'plants.need',
   'multiplier.cheap', 'copier.twice', 'expander.cheap', 'splitter.twice', 'plants.need', 'copier', 'expander.cube', 'concat.best', 'plants.need', 'expo.ten', 'expo.twice',
 ];
 /** After that, more special pieces, over and over. No more Lucky Sevens: by then 7 is nothing. */
@@ -414,10 +414,9 @@ export const UPGRADES: UpgradeDef[] = [
   thing('mirror.best', 'mirror', '🪞', 'Magic mirror', 'Mirrors only turn a number around if that makes it bigger'),
   thing('copier.twice', 'copier', '📸', 'Magic camera', 'Copiers make their number 2 times bigger'),
   thing('concat.best', 'concat', '🍯', 'Sticky honey', 'Concatenators put the two numbers in whichever order makes more'),
-  thing('entangler.times', 'entangler', '🪢', 'Magic knot', 'Entanglers multiply all their numbers together instead of adding them'),
   thing('plants.need', 'power', '🍱', 'Lunch box', 'Power Plants need 10 times less', { max: 3 }),
-  // Only by making one. It is a trophy, and does nothing else
-  thing('hole', 'entangler', '🕳️', 'Black hole', 'You made this by feeding an Entangler into an Entangler. It swallows every number until you fix it!', { secret: true }),
+  // Only by making one
+  thing('hole', 'entangler', '🕳️', 'Black hole', 'Entanglers multiply all their numbers together instead of adding them. You made it by feeding one Entangler into another!', { secret: true }),
   // The Shop
   thing('away.bear', 'factory', '🧸', 'Sleepy bear', 'Your factory makes 2 times as much while you are away', { coins: 6 }),
   thing('crit.clover', 'factory', '🍀', 'Four-leaf clover', '5% more chance of a critical each ⏱', { coins: 8 }),
