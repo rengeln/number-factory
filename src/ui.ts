@@ -86,12 +86,15 @@ export class UI {
   /** How many wins were already noticed, and ones waiting for a quiet moment. */
   private known: number;
   private won: Win[] = [];
+  /** Upgrades already seen to be on sale, and ones waiting to be shown. These are not won: enough stars have been earned. */
+  private seen: Set<string>;
+  private fresh: UpgradeDef[] = [];
   /** Prizes from opened boxes, not shown yet. */
   private prizes: Prize[] = [];
   /** Achievements already noticed, and medals waiting to be shown. */
   private had: Set<string>;
   private medals: Achievement[] = [];
-  private showing = false;
+  private lull = 0;
   private rows = new Map<string, { root: HTMLElement; fill: HTMLElement; far: HTMLElement }>();
   private tallies = new Map<Page, HTMLElement>();
   /** What the Shop sells: special pieces and objects, by id. */
@@ -112,6 +115,7 @@ export class UI {
     this.era = eraOf(game.best);
     this.known = game.won;
     this.had = new Set(game.got);
+    this.seen = new Set(UPGRADES.filter(u => u.after && game.onSale(u)).map(u => u.id));
     this.admired = this.owned();
     this.lastGain = game.gain;
     this.shown = game.total;
@@ -125,7 +129,6 @@ export class UI {
     $('awardBtn').onclick = () => this.openPage('awards');
     $('shopBtn').onclick = () => this.openPage('shop');
     $('thingsBtn').onclick = () => this.openPage('things');
-    $('medal').onclick = () => this.openPage('awards');
     $('tagBtn').onclick = () => { this.setTags(TAGS[this.view.tags].next); this.toast(TAGS[this.view.tags].says); };
     $('menuBtn').onclick = () => this.menu();
     $('total').onclick = () => this.digits();
@@ -305,7 +308,6 @@ export class UI {
   // ---- Achievements and the Shop ----
   private openPage(id: Sheet) {
     turnTo(id);
-    $('medal').hidden = true;
     $(id).scrollTop = 0; this.view.cancel(); this.view.select(null); this.tick();
   }
   /** The bar along the top of a full-screen page: its name, what there is to spend, and a way out. */
@@ -413,16 +415,21 @@ export class UI {
       put(r.have, own ? `You have ${own}${g.count(type) ? `, ${g.count(type)} on the floor` : ''}` : '');
     }
   }
-  /** Show each new medal for a moment, one after another. A whole pile at once gets a single medal. */
+  /** Notice new medals. They wait for a short lull, so that several earned together share one dialog. */
   private parade() {
     const g = this.game;
-    if (g.got.size > this.had.size) for (const a of ACHIEVEMENTS) if (g.got.has(a.id) && !this.had.has(a.id)) { this.had.add(a.id); this.medals.push(a); this.unseen++; }
-    if (this.showing || !this.medals.length || !$('awards').hidden) { if (!$('awards').hidden) this.medals = []; return; }
-    const pile = this.medals.length > 3 ? this.medals.splice(0) : [this.medals.shift()!], coins = pile.reduce((n, a) => n + a.coins, 0), m = $('medal');
-    m.replaceChildren(el('div', 'ico', pile.length > 1 ? '🏆' : pile[0].icon), el('b', '', pile.length > 1 ? `${pile.length} achievements!` : pile[0].name), el('span', '', `+${coins} ◉`));
-    this.showing = true; m.hidden = false; play(m, 'show');
-    sound.play('trick'); burst(m, 10, 90);
-    setTimeout(() => { m.hidden = true; this.showing = false; }, 3200);
+    if (g.got.size > this.had.size) for (const a of ACHIEVEMENTS) if (g.got.has(a.id) && !this.had.has(a.id)) { this.had.add(a.id); this.medals.push(a); this.unseen++; this.lull = performance.now() + 1200; }
+    if (!$('awards').hidden) this.medals = [];
+  }
+  private medal(pile: Achievement[]) {
+    const one = pile.length === 1 ? pile[0] : null, coins = pile.reduce((n, a) => n + a.coins, 0), icon = el('div', 'chip found thing', one ? one.icon : '🏆');
+    icon.style.setProperty('--c', '#f2a516'); icon.style.setProperty('--d', '#b87706');
+    const list = el('div', 'medals'); for (const a of pile.slice(0, 5)) list.append(el('p', '', `${a.icon} ${a.name}`));
+    if (pile.length > 5) list.append(el('p', '', `and ${pile.length - 5} more!`));
+    const box = this.open(el('h2', '', one ? `${one.name}!` : `${pile.length} achievements!`), icon, one ? el('p', '', one.about) : list, el('p', 'keep', `+${coins} ◉ for the Shop`),
+      this.row(['Yay!', () => box.close(), 'buy'], ['Show me!', () => { box.close(); this.openPage('awards'); }]));
+    this.settle(box);
+    sound.play('trick'); burst(icon, 22, 190);
   }
   /** Keep both pages and their buttons up to date. */
   /** Medals earned since the list was last opened. */
@@ -623,7 +630,7 @@ export class UI {
     }
     for (const [group, head] of this.heads) if (hasLevel(group)) put(head, `${NODES[group].name} · level ${levelOf(group, g.up)}`);
     for (const [group, box] of this.groups) box.hidden = !FOR_SALE.some(u => u.group === group && g.onSale(u)) || (isBasic(group as Basic) && !g.isUnlocked(group as Basic));
-    $('treeBtn').hidden = !FOR_SALE.some(u => g.up(u.id) || (g.onSale(u) && gte(g.peak, u.price(0)))); // one less thing to look at until there is something in it
+    $('treeBtn').hidden = !FOR_SALE.some(u => g.up(u.id) || g.onSale(u)); // one less thing to look at until there is something in it
     $('treeBtn').classList.toggle('ready', ready > 0);
     $('treeCount').hidden = !ready; put($('treeCount'), `${ready}`);
     if (this.view.sel?.kind === 'node' && !g.nodes.has(this.view.sel.id)) this.view.sel = null;
@@ -632,13 +639,16 @@ export class UI {
 
     this.tip();
     document.documentElement.style.setProperty('--under', `${document.querySelector('header')!.getBoundingClientRect().bottom}px`); // clear of the panel, however tall it is
+    for (const u of FOR_SALE) if (u.after && !this.seen.has(u.id) && g.onSale(u)) { this.seen.add(u.id); this.fresh.push(u); }
     while (this.known < g.won) this.won.push(TRACK[this.known++]);
     // Wait until nobody is in the middle of something.
     if (!this.view.busy && !$<HTMLDialogElement>('dialog').open && !openSheet() && performance.now() > this.quiet) {
       const wish = [...g.wish].find(id => g.canBuy(id) && !this.asked.has(id));
       if (this.won.length) { const w = this.won.shift()!; if (w.piece) this.prize(w.piece); else this.sale(UPGRADES.find(u => u.id === w.upgrade)!); }
       else if (this.prizes.length) this.reveal(this.prizes.shift()!);
+      else if (this.fresh.length) this.sale(this.fresh.shift()!);
       else if (wish) this.offer(UPGRADES.find(u => u.id === wish)!);
+      else if (this.medals.length && performance.now() > this.lull) this.medal(this.medals.splice(0));
     }
 
     const now = milestone(g.best);

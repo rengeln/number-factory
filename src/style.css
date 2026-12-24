@@ -159,13 +159,8 @@ i.watch { width: 1.5em; height: 1.5em; vertical-align: -0.38em; }
 .award.done { background: #fff6d6; border-color: var(--c); } .award.done .ico { filter: none; opacity: 1; } .award.done .pay { background: var(--go); color: #fff; }
 .ware { grid-template-columns: 116px 1fr auto; } .ware canvas { width: 116px; height: 116px; border-radius: 14px; background: #f3ead2; } .ware small { font-size: 14px; font-weight: 800; color: #1a6847; margin-top: 4px; }
 .ware .buy { font-size: 20px; min-height: 64px; } .ware .buy.poor { background: #7c7a74; box-shadow: inset 0 -4px 0 #55534e; }
-#medal { position: fixed; z-index: 6; top: 84px; right: 12px; max-width: calc(100vw - 24px); display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; text-align: left; padding: 10px 20px 10px 14px; border-radius: 22px; border: 4px solid #fff; background: #ffd23d; color: var(--ink); box-shadow: 0 6px 0 #b87706; }
-#medal .ico { font-size: 40px; grid-row: span 2; } #medal b { font-size: 20px; font-weight: 900; } #medal span { font-size: 18px; font-weight: 800; }
-#medal.show { animation: medal 3.2s both; }
-@keyframes medal { 0% { transform: translateX(120%); } 10%, 90% { transform: none; opacity: 1; } 100% { transform: translateY(-30px); opacity: 0; } }
-@media (max-width: 640px) { #medal { top: calc(var(--under) + 4px); }
+@media (max-width: 640px) {
   .ware { grid-template-columns: 116px 1fr; } .ware .buy { grid-column: 1 / -1; } }
-@media (prefers-reduced-motion: reduce) { #medal.show { animation: none; } }
 
 /* The score panel: what there is and what each pulse makes are equally big. Power and coins sit underneath */
 #rate { margin: 6px 0; } #rate b, #total { font-size: clamp(26px, 4vw, 38px); font-weight: 900; line-height: 1.15; } #rate span { font-size: 20px; white-space: nowrap; }
@@ -192,6 +187,7 @@ i.watch { width: 1.5em; height: 1.5em; vertical-align: -0.38em; }
 .find.lost { background: none; border-style: dashed; } .find.lost .plate { background: #e9e2d0; border: 4px dashed #b9ae95; color: #a2977d; font-weight: 900; filter: grayscale(1); } .find.lost canvas { filter: grayscale(1); opacity: .35; } .find.lost b { opacity: .6; }
 .ware .buy.mine { background: #e3f3ea; color: #1a6847; box-shadow: none; }
 .chip.found.thing { font-size: 72px; line-height: 1; height: 116px; } .keep { font-weight: 800; }
+.medals { display: inline-grid; gap: 6px; text-align: left; margin-top: 12px; } .medals p { margin: 0; font-size: 19px; font-weight: 800; }
 .slim { display: none; } #thingsBtn > span { font-size: 17px; }
 #peers { gap: 12px; }
 @media (max-width: 640px) { .wide { display: none; } .slim { display: inline; } #thingsBtn > span, .peer > span, #awardBtn .slim { font-size: 13px; } .plate { width: 84px; height: 84px; font-size: 48px; } }
@@ -224,7 +220,6 @@ i.watch { width: 1.5em; height: 1.5em; vertical-align: -0.38em; }
   .peer.ready { box-shadow: 0 4px 0 #b87706; }
   .count, #coinText { top: -11px; right: -5px; min-width: 26px; height: 26px; padding: 0 5px; border-width: 3px; font-size: 14px; } #shopBtn #coinText i { font-size: 14px; }
   .wide { display: none; } .slim { display: inline; }
-  #medal { padding: 6px 14px 6px 10px; border-radius: 18px; } #medal .ico { font-size: 28px; } #medal b { font-size: 16px; } #medal span { font-size: 15px; }
 }
 @media (max-width: 640px), (max-height: 480px) { #goal { white-space: nowrap; } #next.long { font-size: 11.5px; gap: 4px; } }
 @media (max-width: 350px) { #rate { padding: 3px 7px; gap: 2px; } #rate.long { padding: 5px 6px; gap: 1px; } #rate.long b { font-size: 13px; } #rate.long span { font-size: 12px; } }

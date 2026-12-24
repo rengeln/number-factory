@@ -60,6 +60,8 @@ export class Game {
   owner = '';
   total: Num = 0n;
   peak: Num = 0n;
+  /** Every star ever earned, spent or not. */
+  earned: Num = 0n;
   biggest: Num = 0n;
   /** The most ever made in one pulse. Colours and music follow it. */
   best: Num = 0n;
@@ -242,8 +244,8 @@ export class Game {
     const level = u.level?.(bought) ?? 0;
     return level > levelOf(u.group, this.up) ? { level } : null;
   }
-  /** Is it for sale yet? Upgrades are won one at a time, like pieces. */
-  onSale(u: UpgradeDef) { return !!u.boxed || this.won >= winsFor(u.id); }
+  /** Is it for sale yet? Upgrades to pieces are won one at a time, like pieces. The rest take a number of stars earned. */
+  onSale(u: UpgradeDef) { return !!u.boxed || (this.won >= winsFor(u.id) && (!u.after || this.up(u.id) > 0 || gte(this.earned, u.after))); }
   canSeeUpgrade(id: string) { const u = UPGRADES.find(x => x.id === id)!; return this.onSale(u) && (!isBasic(u.group as NodeType) || this.isUnlocked(u.group as NodeType)) && !this.blocked(u); }
 
   /** How many levels one tap buys, and what they cost together. */
@@ -463,7 +465,7 @@ export class Game {
     this.tryBoxes(); // last, because an open box changes the factory
   }
 
-  private earn(v: Num) { this.total = add(this.total, v); if (gt(this.total, this.peak)) this.peak = this.total; }
+  private earn(v: Num) { this.total = add(this.total, v); this.earned = add(this.earned, v); if (gt(this.total, this.peak)) this.peak = this.total; }
 
   /** Pays part of what was missed while the game was closed or hidden. */
   collectAway(seconds: number): Num {

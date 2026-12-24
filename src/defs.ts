@@ -157,7 +157,7 @@ export interface Win { at: Num; piece?: Basic; upgrade?: string }
 /**
  * What the Exit must get in one pulse to win each thing, in order. Things are won one at a time and for good.
  * Each is a puzzle: can the pieces so far make this number? So only what changes the numbers is won here. What only makes stars come in faster
- * (criticals, Faster ⏱, cheaper land and so on) is on sale from the start, and its price decides when.
+ * (criticals, Faster ⏱, cheaper land and so on) goes on sale once enough stars have been earned: see `after`.
  * 3 is three Generators round the Exit, and 5 takes an Incrementer: Generators alone stop at 4. 20 takes a Round Up on every side, and
  * more land: one spiral on the first land gets to 17 and no further. From the Stacker on there are many ways. Piece upgrades only come after that.
  */
@@ -165,8 +165,8 @@ export const TRACK: Win[] = [
   { at: 3n, piece: 'inc' },
   { at: 5n, piece: 'round' },
   { at: 20n, piece: 'stacker' },
-  { at: 35n, piece: 'adder' },
-  { at: 55n, upgrade: 'generator.val' },
+  { at: 35n, upgrade: 'generator.val' },
+  { at: 55n, piece: 'adder' },
   { at: 85n, upgrade: 'inc.val' },
   { at: 130n, upgrade: 'round.val' },
   { at: 200n, upgrade: 'stacker.val' },
@@ -363,6 +363,8 @@ export interface UpgradeDef {
   price: (level: number) => Num;
   /** Level its piece must reach first. */
   level?: (bought: number) => number;
+  /** Stars to have earned, spent or not, before it goes on sale. */
+  after?: Num;
   /** An object for the Collection, never on the Upgrades page: it comes out of a chest or a puzzle box, or the Shop. */
   boxed?: boolean;
   /** Its price in the Shop. Only things that are never in a chest or box have one. */
@@ -382,12 +384,12 @@ const thing = (id: string, group: Group, icon: string, name: string, about: stri
   ({ id, group, icon, name, about, max: 1, price: free, boxed: true, ...more });
 
 export const UPGRADES: UpgradeDef[] = [
-  // On sale from the start, cheapest first
-  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: l => (l ? endless(2, 0.8)(l) : 20n) },
-  { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up) => `⏱ every ${+pulseSeconds(id => (id === 'pulse' ? l + 1 : up(id))).toFixed(2)} seconds`, max: Infinity, price: endless(2.3, 0.75) },
-  { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: l => `Your factory makes ${+(100 * awayShare(() => l + 1)).toFixed(1)}% as much while you are away`, max: Infinity, price: endless(2.5, 0.8) },
-  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical fires ${critPulses(id => (id === 'crit.bonus' ? l + 1 : up(id)))} ⏱ in a row`, max: 48, price: endless(3, 1) },
-  { id: 'land', group: 'factory', icon: '🗺️', name: 'Reduce land cost', about: l => `New land costs ${l + 2} times less`, max: Infinity, price: endless(3, 1.4) },
+  // On sale once enough stars have been earned: a little before anyone could save up for it, so there is something to save for
+  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: l => (l ? endless(2, 0.8)(l) : 20n), after: 20n },
+  { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up) => `⏱ every ${+pulseSeconds(id => (id === 'pulse' ? l + 1 : up(id))).toFixed(2)} seconds`, max: Infinity, price: endless(2.3, 0.75), after: 100n },
+  { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: l => `Your factory makes ${+(100 * awayShare(() => l + 1)).toFixed(1)}% as much while you are away`, max: Infinity, price: endless(2.5, 0.8), after: 300n },
+  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical fires ${critPulses(id => (id === 'crit.bonus' ? l + 1 : up(id)))} ⏱ in a row`, max: 48, price: endless(3, 1), after: 600n },
+  { id: 'land', group: 'factory', icon: '🗺️', name: 'Reduce land cost', about: l => `New land costs ${l + 2} times less`, max: Infinity, price: endless(3, 1.4), after: 1000n },
   level('generator', 2.1, 0.78, v => `Generators make ${v}`),
   { id: 'generator.way', group: 'generator', icon: '↔', name: 'More ways out', about: 'Generators push out of one more side', max: 3, price: at(4.3, 6.6, 9.6), level: l => [4, 8, 12][l] },
   cheap('generator'),

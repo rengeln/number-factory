@@ -316,11 +316,20 @@ test('the first three goals are puzzles that the pieces so far can solve', () =>
   expect(g.gain).toBe(20n);
   expect(sub(start, g.total)).toBe(333n); // land and all
 });
-test('what only makes stars faster is on sale from the start, and piece upgrades come after the Stacker', () => {
-  const g = Game.fresh(1), now = () => UPGRADES.filter(u => !u.boxed && g.canSeeUpgrade(u.id)).map(u => u.id).sort();
-  expect(now()).toEqual(['away', 'crit.bonus', 'crit.chance', 'land', 'pulse']);
+test('what only makes stars faster goes on sale as stars are earned, spent or not, and piece upgrades come after the Stacker', () => {
+  const g = Game.fresh(1), now = () => UPGRADES.filter(u => !u.boxed && g.canSeeUpgrade(u.id)).map(u => u.id);
+  const at = (n: bigint) => { g.earned = n; return now(); };
+  expect([at(19n), at(20n), at(100n), at(300n), at(600n)].map(x => x.at(-1))).toEqual([undefined, 'crit.chance', 'pulse', 'away', 'crit.bonus']);
+  expect(at(1000n)).toEqual(['crit.chance', 'pulse', 'away', 'crit.bonus', 'land']);
   g.won = winsFor('stacker'); expect(now().length).toBe(5);
   for (const w of TRACK) if (w.upgrade) expect(winsFor(w.upgrade)).toBeGreaterThan(winsFor('stacker'));
+  expect(winsFor('generator.val')).toBeLessThan(winsFor('adder'));
+  // Spending doesn't take it back, and it is saved. Older factories that had hardly begun count the most they ever had.
+  const h = Game.fresh(1); h.rotate(only(h, 'generator').id); run(h, 102); h.total = 0n;
+  expect([h.earned, h.canSeeUpgrade('crit.chance'), fromText(toText(h)).game.earned]).toEqual([20n, true, 20n]);
+  const old = JSON.parse(toText(h)); delete old.earned; old.v = 21; old.peak = '150'; old.ups = { land: 1 };
+  const back = fromText(JSON.stringify(old)).game; expect([back.earned, back.canSeeUpgrade('pulse'), back.canSeeUpgrade('away'), back.canSeeUpgrade('land')]).toEqual([150n, true, false, true]);
+  old.won = 2; expect(fromText(JSON.stringify(old)).game.canSeeUpgrade('away')).toBe(true); // it was on sale already
 });
 test('however big a jump, only one thing is won, and the next always takes more', () => {
   const g = Game.fresh(1), gen = only(g, 'generator');
@@ -349,8 +358,8 @@ test('factories from before upgrades were won keep every piece and upgrade they 
 test('wished upgrades are remembered until bought', () => {
   const g = Game.fresh(1); g.wish.add('generator.val'); g.wish.add('pulse');
   expect([g.canBuy('pulse'), g.canBuy('adder.cheap'), g.canBuy('nonsense')]).toEqual([false, false, false]);
-  g.total = 210n;
-  expect([g.canBuy('pulse'), g.canBuy('generator.val')]).toEqual([true, false]); // one is always on sale, the other not won yet
+  g.total = g.earned = 210n;
+  expect([g.canBuy('pulse'), g.canBuy('generator.val')]).toEqual([true, false]); // enough stars earned for one, the other not won yet
   g.won = winsFor('generator.val');
   expect([g.canBuy('pulse'), g.canBuy('generator.val')]).toEqual([true, true]);
   g.buyUpgrade('generator.val');
@@ -800,6 +809,7 @@ test('whatever order things used to be won in, nobody loses a piece or upgrade',
     18: 'adder generator.val round stacker crit.chance pulse inc.val round.val splitter stacker.val crit.bonus multiplier expander land expo',
     19: 'crit.chance adder generator.val round stacker pulse inc.val round.val splitter stacker.val crit.bonus multiplier expander land expo',
     20: 'crit.chance generator.val adder round stacker pulse inc.val round.val splitter stacker.val crit.bonus multiplier expander land expo',
+    21: 'inc round stacker adder generator.val inc.val round.val stacker.val splitter multiplier expander expo',
   };
   for (const [v, order] of Object.entries(orders)) for (let won = 0, was = order.split(' '); won <= was.length; won++) {
     const g = Game.fresh(1); g.won = won; g.best = 50n; g.goal = 75n; g.ups = { 'crit.bonus': 60, ...(won > was.indexOf('round.val') ? { 'round.val': 2 } : {}) };
@@ -810,7 +820,7 @@ test('whatever order things used to be won in, nobody loses a piece or upgrade',
     expect(back.up('round.val')).toBe((had.includes('round.val') ? 2 : 0) + (Number(v) < 18 && had.includes('round') ? 1 : 0)); // the same number as before
     expect(gte(goalFor(back.won, back.best), back.goal)).toBe(true);
     if (!won) { g.best = 1n; expect(fromText(toText(g).replace(/"v":\d+/, `"v":${v}`)).game.won).toBe(0); } // hardly begun: starts with the first puzzle
-    const again = fromText(toText(back)).game; expect([again.won, again.goal, again.ups]).toEqual([back.won, back.goal, back.ups]); // and only once
+    const again = fromText(toText(back)).game; expect([again.won, again.goal, again.ups, again.earned]).toEqual([back.won, back.goal, back.ups, back.earned]); // and only once
   }
 });
 test('version 15 factories keep what they won, and swap far-away power for something else', () => {
