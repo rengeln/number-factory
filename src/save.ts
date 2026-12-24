@@ -1,4 +1,4 @@
-import { CHUNK, NODES, NodeType, Special, TRACK, UPGRADES, SPECIALS, distance, goalFor, isSpecial, powerOf, spot } from './defs';
+import { BOX_COINS, CHUNK, NODES, NodeType, Special, TRACK, UPGRADES, SPECIALS, distance, goalFor, isSpecial, powerOf, spot } from './defs';
 import { ACHIEVEMENTS } from './achievements';
 import { GNode, Game } from './game';
 import { Num, add, gt, gte, parseNum, pow10 } from './num';
@@ -24,7 +24,7 @@ interface Save extends Common {
   /** Things won, and the goal for the next. Before version 12 pieces came at a fixed best, and upgrades were always for sale. */
   won?: number; goal?: string;
   /** Achievements, coins spent, pieces from the Shop and counts. New in version 15. */
-  got?: string[]; spent?: number; bought?: Special[]; stats?: Record<string, number>;
+  got?: string[]; spent?: number; treasure?: number; purses?: number; bought?: Special[]; stats?: Record<string, number>;
   /** The Exit and Power Plants are left out: the land puts them back. */
   nodes: { id: number; type: NodeType; cx: number; cy: number; rot: number; spent: string }[];
 }
@@ -39,7 +39,7 @@ export function toText(g: Game, now = Date.now()): string {
     v: SAVE_VERSION, at: now, owner: g.owner, seed: g.seed,
     total: g.total.toString(), peak: g.peak.toString(), biggest: g.biggest.toString(), best: g.best.toString(), won: g.won, goal: g.goal.toString(), wish: [...g.wish], found: g.found, opened: g.opened,
     boxes: Object.fromEntries([...g.nodes.values()].filter(n => n.type === 'box').map(n => [landOf(n), n.puzzle!])),
-    got: [...g.got], spent: g.spent, bought: g.bought, stats: g.stats,
+    got: [...g.got], spent: g.spent, treasure: g.treasure, purses: g.purses, bought: g.bought, stats: g.stats,
     chunks: [...g.chunks], ups: g.ups,
     nodes: [...g.nodes.values()].filter(n => !g.isFixed(n.id))
       .map(n => ({ id: n.id, type: n.type, cx: n.cx, cy: n.cy, rot: n.rot, spent: n.spent.toString() })),
@@ -63,6 +63,8 @@ export function fromText(text: string): { game: Game; at: number } {
   if (now) {
     g.got = new Set((s.got ?? []).map(id => RENAMED[id] ?? id).filter(id => ACHIEVEMENTS.some(a => a.id === id)));
     g.bought = (s.bought ?? []).filter(isSpecial); g.spent = Math.max(0, Number(s.spent) || 0);
+    // Boxes opened before they had coins in them pay now
+    g.treasure = Math.max(0, Number(s.treasure ?? BOX_COINS * g.opened) || 0); g.purses = Math.max(0, Math.floor(Number(s.purses) || 0));
     for (const [id, n] of Object.entries(s.stats ?? {})) if (Number(n) > 0) g.stats[id] = Number(n);
   }
   /** Before version 10 chests and boxes were in other places. This land has already given its prize if it had one then. */

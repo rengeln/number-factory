@@ -1,7 +1,7 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
   Basic, CHUNK, COINS, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
-  insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
+  BOX_COINS, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
 import { Num, add, cmp, div, gt, gte, mul, sub } from './num';
@@ -42,7 +42,7 @@ export interface GNode {
   tried?: Num;
 }
 /** What came out of a box: an upgrade's id, or a special piece. */
-export type Prize = { upgrade: string } | { special: Special };
+export type Prize = { upgrade: string; coins?: number } | { special: Special } | { coins: number };
 export type GameEvent =
   | { kind: 'score'; node: number; side: number; val: Num }
   | { kind: 'trick'; node: number; text: string }
@@ -78,6 +78,9 @@ export class Game {
   /** Achievements earned, and coins spent in the Shop. */
   got = new Set<string>();
   spent = 0;
+  /** Coins from chests and boxes, and how many chests held coins. */
+  treasure = 0;
+  purses = 0;
   /** Counts that only go up, for achievements. */
   stats: Record<string, number> = {};
   /** The last number a pulse made that was checked for achievements. */
@@ -156,7 +159,7 @@ export class Game {
 
   // ---- Achievements and the Shop ----
   private note(id: string) { this.stats[id] = (this.stats[id] ?? 0) + 1; }
-  get coins() { return coinsFor(this.got) - this.spent; }
+  get coins() { return coinsFor(this.got) + this.treasure - this.spent; }
   /** Look for anything newly earned. Exact numbers only count when a pulse makes them. */
   check(pulse = false) {
     const facts = new Facts(this), n = this.gain, fresh = pulse && typeof n === 'bigint' && n > 0n && n !== this.seen, digits = fresh ? n.toString() : '';
@@ -165,8 +168,10 @@ export class Game {
   }
   /** Coins for a special piece or an object. */
   shopPrice(id: string) { return isSpecial(id as NodeType) ? COINS[id as Special] * (1 + this.bought.filter(t => t === id).length / packOf(id as Special)) : THINGS.find(u => u.id === id)!.coins!; }
+  /** A special piece is only for sale once a chest has held one. */
+  inShop(id: string) { return !isSpecial(id as NodeType) || this.isUnlocked(id as NodeType); }
   /** Every special piece can be bought again and again, but objects from the Shop only once. */
-  canShop(id: string) { return this.coins >= this.shopPrice(id) && !this.up(id); }
+  canShop(id: string) { return this.inShop(id) && this.coins >= this.shopPrice(id) && !this.up(id); }
   /** Coins never come back. */
   shop(id: string): boolean {
     if (!this.canShop(id)) return false;
@@ -300,8 +305,9 @@ export class Game {
 
   /** Gives what is in a chest or box. Call solve() afterwards. */
   award(from: 'chest' | 'box'): Prize {
-    const id = nextPrize(from, this.seed, this.up, this.found);
-    if (!isSpecial(id as NodeType)) { this.ups[id] = this.up(id) + 1; return { upgrade: id }; }
+    const id = nextPrize(from, this.seed, this.up, this.found, this.purses);
+    if (id === 'coins') { const coins = chestCoins(this.purses++); this.treasure += coins; return { coins }; }
+    if (!isSpecial(id as NodeType)) { this.ups[id] = this.up(id) + 1; if (from === 'chest') return { upgrade: id }; this.treasure += BOX_COINS; return { upgrade: id, coins: BOX_COINS }; }
     const special = id as Special;
     this.found.push(...Array<Special>(packOf(special)).fill(special));
     return { special };

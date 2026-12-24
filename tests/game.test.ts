@@ -392,14 +392,15 @@ test('chests and boxes hold every object that is not in the Shop, exactly as man
     const ups: Record<string, number> = {};
     const found: Special[] = [], order: string[] = [];
     let boxes = 0;
-    const take = (id: string) => { if ((SPECIALS as string[]).includes(id)) found.push(...Array<Special>(packOf(id as Special)).fill(id as Special)); else ups[id] = (ups[id] ?? 0) + 1; };
+    let purses = 0;
+    const take = (id: string) => { if (id === 'coins') purses++; else if ((SPECIALS as string[]).includes(id)) found.push(...Array<Special>(packOf(id as Special)).fill(id as Special)); else ups[id] = (ups[id] ?? 0) + 1; };
     for (let i = 0; i < BOX_COUNT; i++) { const id = nextPrize('box', seed, u => ups[u] ?? 0, []); expect(SPECIALS).not.toContain(id); take(id); boxes++; }
-    for (let i = 0; i < 40; i++) { const id = nextPrize('chest', seed, u => ups[u] ?? 0, found); take(id); order.push(id); }
+    for (let i = 0; i < 40; i++) { const id = nextPrize('chest', seed, u => ups[u] ?? 0, found, purses); take(id); order.push(id); }
     expect(order.slice(0, CHEST_PRIZES.length)).toEqual(CHEST_PRIZES); // the same in every factory
     expect(order.lastIndexOf('seven')).toBe(0);
     expect(new Set(order.slice(0, 10).filter(x => (SPECIALS as string[]).includes(x))).size).toBe(SPECIALS.length); // every kind within ten chests
     expect(ups).toEqual(Object.fromEntries(THINGS.filter(u => !u.coins && !u.secret).map(u => [u.id, u.max])));
-    expect(boxes).toBe(6);
+    expect(boxes).toBe(6); expect(order.slice(CHEST_PRIZES.length)).toContain('coins'); // and they keep coming
   }
 });
 test('version 9 factories keep shut boxes, and get chests that moved onto their land', () => {
@@ -407,7 +408,7 @@ test('version 9 factories keep shut boxes, and get chests that moved onto their 
   let now = 0;
   for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) if (distance(x, y) === 2) { const i = spot(1, x, y); chunks.push(`${x},${y}`); if (i === 2 || i === 3) shut.push(`${x},${y}`); if (g.feature(x, y) === 'chest' && i !== 4) now++; }
   const back = fromText(JSON.stringify({ v: 9, at: 1, owner: 'A', seed: 1, total: '1', peak: '1', biggest: '1', chunks, ups: {}, found: ['seven'], opened: 0, boxes: shut, nodes: [] })).game;
-  expect([now, back.found.length + Object.values(back.ups).reduce((a, b) => a + b, 0), back.count('box'), only(back, 'box').rule]).toEqual([2, 4, 1, 'prime']);
+  expect([now, back.found.length + back.purses + Object.values(back.ups).reduce((a, b) => a + b, 0), back.count('box'), only(back, 'box').rule]).toEqual([2, 3, 1, 'prime']);
   const again = fromText(toText(back)).game;
   expect([again.found, again.ups, again.count('box'), only(again, 'box').rule]).toEqual([back.found, back.ups, 1, 'prime']); // only once
 });
@@ -415,7 +416,7 @@ test('chests opened before boxes existed keep their pieces', () => {
   const g = Game.fresh(1), far: string[] = ['0,0'];
   for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) if (['box', 'chest'].includes(g.feature(x, y)!)) far.push(`${x},${y}`);
   const back = fromText(JSON.stringify({ v: 7, at: 1, owner: 'A', seed: 1, total: '1', peak: '1', biggest: '1', chunks: far, ups: { 'adder.way': 1 }, nodes: [] })).game;
-  const prizes = back.found.length + Object.values(back.ups).reduce((x, y) => x + y, 0) - 1; // one for each land, besides the upgrade it had
+  const prizes = back.found.length + back.purses + Object.values(back.ups).reduce((x, y) => x + y, 0) - 1; // one for each land, besides the upgrade it had
   expect([prizes, back.count('box'), back.up('adder.way')]).toEqual([far.length, 0, 1]); // one more, because one was a pair
 });
 test('land must touch what you own', () => {
@@ -423,7 +424,7 @@ test('land must touch what you own', () => {
   expect(g.buyChunk(2, 0)).toBe(false);
   expect(g.build('inc', 3, 0)).toBeNull();
   expect(g.buyChunk(1, 0)).not.toBe(false);
-  expect(g.total).toBe(940n);
+  expect(g.total).toBe(980n);
   expect(g.build('inc', 3, 0)).not.toBeNull();
 });
 test('the tree is sound', () => {
@@ -630,12 +631,16 @@ test('everything behind an Entangler counts as working', () => {
   expect([near.useful, far.useful, src.useful, g.gain]).toEqual([true, true, true, 7n]);
 });
 test('Entanglers come two at a time, from chests and the Shop', () => {
-  const up = (id: string) => 0, found: Special[] = ['seven'];
-  expect(nextPrize('chest', 1, up, found)).toBe('entangler');
-  expect(nextPrize('chest', 1, up, [...found, 'entangler', 'entangler'])).toBe('mirror');
-  const g = Game.fresh(3); g.found = ['seven']; expect(g.award('chest')).toEqual({ special: 'entangler' });
-  expect([g.spare('entangler'), g.found]).toEqual([2, ['seven', 'entangler', 'entangler']]);
-  g.got = new Set(ACHIEVEMENTS.map(a => a.id));
+  const up = (id: string) => 0, found: Special[] = ['seven', 'mirror', 'copier'];
+  expect(nextPrize('chest', 1, up, found, 1)).toBe('entangler');
+  expect(nextPrize('chest', 1, up, [...found, 'entangler', 'entangler'], 1)).toBe('square');
+  const g = Game.fresh(3); g.found = [...found]; g.purses = 1; g.got = new Set(ACHIEVEMENTS.map(a => a.id));
+  expect([g.shop('entangler'), g.canShop('mirror')]).toEqual([false, true]); // not for sale before a chest has held some
+  expect(g.award('chest')).toEqual({ special: 'entangler' });
+  expect([g.spare('entangler'), g.found]).toEqual([2, [...found, 'entangler', 'entangler']]);
+  // Whoever found them earlier, when they were in the second chest, gets everything else in order
+  expect(nextPrize('chest', 1, up, ['seven', 'entangler', 'entangler'])).toBe('mirror');
+  expect(nextPrize('chest', 1, up, ['seven', 'entangler', 'entangler', 'mirror', 'copier', 'square'])).toBe('coins');
   expect([g.shopPrice('entangler'), g.shop('entangler'), g.spare('entangler'), g.shopPrice('entangler')]).toEqual([8, true, 4, 16]);
   const a = put(g, 'entangler', 0, 0); put(g, 'entangler', 2, 2);
   const back = fromText(toText(g)).game; expect([back.spare('entangler'), back.count('entangler'), back.nodes.get(a.id)!.type]).toEqual([2, 2, 'entangler']);
@@ -644,15 +649,26 @@ test('coins come from achievements, buy special pieces, and never come back', ()
   const g = Game.fresh(3);
   expect([g.coins, g.shop('seven')]).toEqual([0, false]);
   g.got = new Set(['ngoogol', 'n10']); // 3 + 1
-  expect([g.coins, g.shop('seven'), g.coins, g.spare('seven'), g.isUnlocked('seven')]).toEqual([4, true, 1, 1, true]); // and one back for the first buy
+  expect([g.coins, g.shop('seven'), g.coins]).toEqual([4, false, 4]); // only once a chest has held one
+  g.found = ['seven'];
+  expect([g.shop('seven'), g.coins, g.spare('seven')]).toEqual([true, 1, 2]); // and one back for the first buy
   expect([g.got.has('shop'), g.shopPrice('seven'), g.shop('seven')]).toEqual([true, 8, false]);
   const n = put(g, 'seven', 0, 0);
   g.remove(n.id);
-  expect([g.coins, g.spare('seven')]).toEqual([1, 1]);
+  expect([g.coins, g.spare('seven')]).toEqual([1, 2]);
   const back = fromText(toText(g)).game;
   expect([back.coins, back.bought, [...back.got].sort(), back.stats]).toEqual([1, ['seven'], [...g.got].sort(), g.stats]);
   g.total = 10n ** 9n; g.buyChunk(...g.frontier().find(c => g.feature(...c) === 'chest')!);
-  expect(g.found).toEqual([CHEST_PRIZES[0]]); // the Shop never changes what chests hold
+  expect(g.found).toEqual(CHEST_PRIZES.slice(0, 2)); // the Shop never changes what chests hold
+});
+test('chests and boxes give coins, and saves keep them', () => {
+  const g = Game.fresh(3); g.found = ['seven', 'mirror'];
+  expect([g.award('chest'), g.coins, g.purses]).toEqual([{ coins: 4 }, 4, 1]);
+  expect(g.award('chest')).toEqual({ special: 'copier' });
+  const box = g.award('box'); expect('upgrade' in box && [g.up(box.upgrade), box.coins, g.coins]).toEqual([1, 3, 7]);
+  const text = toText(g), back = fromText(text).game; expect([back.coins, back.purses, back.award('chest')]).toEqual([7, 1, { special: 'entangler' }]);
+  const old = JSON.parse(text); delete old.treasure; delete old.purses; old.opened = 2;
+  expect(fromText(JSON.stringify(old)).game.coins).toBe(6); // boxes opened before they held coins pay now
 });
 test('achievements that were made harder stay earned in older saves', () => {
   const g = Game.fresh(3);
@@ -708,7 +724,7 @@ test('every object changes something', () => {
   expect([make('splitter', 'splitter.twice', 5), make('copier', 'copier.twice', 5)]).toEqual([[5, 10], [5, 10]]);
   const g = Game.fresh(1), price = g.chunkPrice(1, 0), pace = g.interval;
   g.ups = { 'land.map': 1, 'pulse.shoes': 1 };
-  expect([price, g.chunkPrice(1, 0)]).toEqual([60n, 6n]); expect(g.interval).toBeCloseTo(pace * 0.9);
+  expect([price, g.chunkPrice(1, 0)]).toEqual([20n, 2n]); expect(g.interval).toBeCloseTo(pace * 0.9);
   expect([critChance(id => Number(id === 'crit.clover')), critPulses(id => Number(id === 'crit.gloves'))]).toEqual([0.05, 5]);
   expect(new Set(THINGS.map(u => u.name)).size).toBe(THINGS.length);
   expect(new Set(THINGS.map(u => u.icon)).size).toBe(THINGS.length);
@@ -743,6 +759,6 @@ test('version 15 factories keep what they won, and swap far-away power for somet
   expect([sale(old(13)), old(13).isUnlocked('expo')]).toEqual([[true, true, true], true]);
   expect(old(2).goal).toBe(10_000_000n); // a goal is left alone if it is still for the same thing
   const g = old(11, { ups: { 'plants.far': 2, 'adder.way': 1 } });
-  expect([g.ups, g.found]).toEqual([{ 'adder.way': 1 }, ['seven', 'entangler', 'entangler']]);
+  expect([g.ups, g.found]).toEqual([{ 'adder.way': 1 }, ['seven', 'mirror']]);
   expect(old(11, {}, [{ id: 1, type: 'expander', cx: 0, cy: 0, rot: 0, spent: '40' }]).running).toBe(true);
 });

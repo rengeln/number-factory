@@ -205,9 +205,9 @@ export const hasLevel = (t: string): t is (typeof LEVELED)[number] => (LEVELED a
 export const levelOf = (t: string, up: Up) => up(`${t}.val`) + 1;
 
 const PRICE: Record<Basic, (owned: number) => bigint> = {
-  generator: n => (n === 0 ? 0n : 5n * 2n ** BigInt(n - 1)),
-  inc: n => 4n * 2n ** BigInt(n),
-  adder: n => 15n * 2n ** BigInt(n),
+  generator: n => (n === 0 ? 0n : 3n * 2n ** BigInt(n - 1)),
+  inc: n => 3n * 2n ** BigInt(n),
+  adder: n => 10n * 2n ** BigInt(n),
   stacker: n => 10n * 2n ** BigInt(n),
   round: n => 20n * 2n ** BigInt(n),
   splitter: n => 25n * 2n ** BigInt(n),
@@ -248,7 +248,7 @@ export const plantPower = (d: number, up: Up) => plantAt(d).gives + up('plants.p
 export type Feature = 'plant' | 'chest' | 'box' | null;
 export const distance = (x: number, y: number) => Math.abs(x) + Math.abs(y);
 /** Zeros in the price of the first land in a ring, and how many more each time you buy in it again. */
-const LAND: [number, number][] = [[0, 0], [1.78, 0], [2.6, 0.12], [3.8, 0.35], [8, 0.9], [23, 2], [62, 5]];
+const LAND: [number, number][] = [[0, 0], [1.3, 0.175], [2.4, 0.15], [3.8, 0.35], [8, 0.9], [23, 2], [62, 5]];
 export const landPrice = (d: number, bought: number, less = 1n): Num => {
   if (d >= 10) return tower(d - 8, 40 + 2 * bought);
   const [first, more] = LAND[d] ?? [130 * 2 ** (d - 6), 16];
@@ -338,19 +338,23 @@ export function primeBlock(up: Up, rounds = true): number {
 // ---- Prizes ----
 /** Objects: upgrades that never go on sale for ★. Puzzle boxes hold the biggest, in an order that depends on the factory. */
 const BOX_PRIZES = [['plants.power', 'adder.twins', 'multiplier.way'], ['plants.power', 'expander.way', 'multiplier.ten']];
-/** What each treasure chest holds, in the order they are opened, wherever they are. Pieces that help with small numbers come first. */
+/** What each treasure chest holds, in the order they are opened, wherever they are. Pieces that help with small numbers come first. Entanglers wait until there is a lot of land to reach across: about 13 pieces by the fifth chest. */
 export const CHEST_PRIZES = [
-  'seven', 'entangler', 'mirror', 'copier', 'square', 'adder.way', 'prime', 'charger', 'seven.more', 'concat', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'plants.need',
-  'multiplier.cheap', 'copier.twice', 'expander.cheap', 'splitter.twice', 'plants.need', 'copier', 'expander.cube', 'concat.best', 'plants.need', 'expo.ten', 'expo.twice',
+  'seven', 'mirror', 'coins', 'copier', 'entangler', 'square', 'adder.way', 'prime', 'charger', 'concat', 'coins', 'seven.more', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'coins', 'plants.need',
+  'multiplier.cheap', 'copier.twice', 'expander.cheap', 'splitter.twice', 'coins', 'plants.need', 'copier', 'expander.cube', 'concat.best', 'plants.need', 'expo.ten', 'expo.twice',
 ];
-/** After that, more special pieces, over and over. No more Lucky Sevens: by then 7 is nothing. */
-const MORE: Special[] = ['square', 'concat', 'prime', 'entangler', 'charger', 'copier', 'mirror'];
-/** What the next box or chest gives: an upgrade's id or a special piece. `found` is the special pieces chests have given so far. */
-export function nextPrize(from: 'box' | 'chest', seed: number, up: Up, found: Special[]): string {
-  const have: Record<string, number> = {}, given = (t: Special) => Math.ceil(found.filter(x => x === t).length / packOf(t));
+/** Coins in the nth chest that holds coins, counting from 0. */
+export const chestCoins = (n: number) => Math.min(4 + 2 * n, 12);
+/** Every puzzle box has a few coins in it as well as its object. */
+export const BOX_COINS = 3;
+/** After that, more special pieces and coins, over and over. No more Lucky Sevens: by then 7 is nothing. */
+const MORE: (Special | 'coins')[] = ['square', 'concat', 'prime', 'coins', 'entangler', 'charger', 'copier', 'mirror'];
+/** What the next box or chest gives: an upgrade's id, a special piece or 'coins'. `found` is the special pieces chests have given so far, and `purses` how many held coins. */
+export function nextPrize(from: 'box' | 'chest', seed: number, up: Up, found: Special[], purses = 0): string {
+  const have: Record<string, number> = { coins: purses }, given = (t: Special) => Math.ceil(found.filter(x => x === t).length / packOf(t));
   const list = from === 'chest' ? CHEST_PRIZES : BOX_PRIZES.flatMap((part, i) => shuffle(part, random(seed * 13 + i * 7907 + 3)));
   for (const id of list) { have[id] ??= isSpecial(id as NodeType) ? given(id as Special) : up(id); if (have[id]-- <= 0) return id; }
-  return MORE[SPECIALS.reduce((n, t) => n + given(t), 0) % MORE.length];
+  return MORE[SPECIALS.reduce((n, t) => n + given(t), purses) % MORE.length];
 }
 
 // ---- Upgrades ----

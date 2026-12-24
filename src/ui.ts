@@ -338,7 +338,7 @@ export class UI {
   }
   private buildShop() {
     const page = $('shop');
-    page.replaceChildren(this.top('shop', '🛒 Shop', this.coinCount), el('p', 'more', 'Achievements give you coins to spend here!'));
+    page.replaceChildren(this.top('shop', '🛒 Shop', this.coinCount), el('p', 'more', 'Achievements, treasure chests and puzzle boxes give you coins to spend here!'));
     const list = (name: string, color: string, ids: string[]) => {
       const box = el('section', 'group'), grid = el('div', 'grid');
       box.style.setProperty('--c', color);
@@ -368,6 +368,7 @@ export class UI {
     };
     list('Objects', '#8a2f6b', THINGS.filter(u => u.coins).map(u => u.id));
     list('Special pieces', '#c98a00', SPECIALS);
+    page.append(this.unsold);
   }
   /** An object on a coloured plate. */
   private plate(u: UpgradeDef) { const p = el('div', 'plate', u.icon); p.style.setProperty('--c', tint(u).color); return p; }
@@ -408,7 +409,7 @@ export class UI {
       const own = g.spare(type) + g.count(type);
       r.root.classList.toggle('lost', !own);
       this.view.preview(r.piece, type);
-      put(r.about, own ? `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}` : 'In a treasure chest or the Shop');
+      put(r.about, own ? `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}` : 'In a treasure chest');
       put(r.have, own ? `You have ${own}${g.count(type) ? `, ${g.count(type)} on the floor` : ''}` : '');
     }
   }
@@ -426,6 +427,7 @@ export class UI {
   /** Keep both pages and their buttons up to date. */
   /** Medals earned since the list was last opened. */
   private unseen = 0;
+  private unsold = el('p', 'more', '🧰 Find a special piece in a treasure chest, and you can buy more of it here!');
   private awardsTick() {
     const g = this.game, coins = g.coins;
     g.check();
@@ -451,8 +453,11 @@ export class UI {
     }
     if (!$('shop').hidden) {
       put(this.coinCount, `${coins} ◉`);
+      this.unsold.hidden = SPECIALS.every(t => g.inShop(t));
+      this.wares.get(SPECIALS[0])!.root.closest<HTMLElement>('.group')!.hidden = !SPECIALS.some(t => g.inShop(t));
       for (const [id, w] of this.wares) {
         const price = g.shopPrice(id), type = id as Special, done = g.up(id) > 0;
+        w.root.hidden = !g.inShop(id);
         if (w.piece) {
           const own = g.spare(type) + g.count(type);
           this.view.preview(w.piece, type);
@@ -570,10 +575,11 @@ export class UI {
     if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
     if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
     if (!gte(g.peak, 4n)) return 'Every ⏱ makes numbers!';
-    if (g.nodes.size === 2 && gte(g.total, 4n)) return 'Try an Incrementer! Numbers turn the corner inside it';
+    if (g.nodes.size === 2 && gte(g.total, g.priceOf('inc'))) return 'Try an Incrementer! Numbers turn the corner inside it';
     const box = g.opened ? null : [...g.nodes.values()].find(n => n.type === 'box');
     if (box) return `The puzzle box wants ${this.wants(box)}`;
     if (!g.isUnlocked('adder')) return `Make ${fmt(g.goal)} ★/⏱ to win a new piece!`;
+    if (g.chunks.size === 1) return 'An Adder needs more room. Tap some land next door to buy it!';
     return '';
   }
 
@@ -746,12 +752,19 @@ export class UI {
   opened = (prize: Prize) => { this.prizes.push(prize); };
   /** Shows what was in a chest or box. */
   private reveal(prize: Prize) {
+    if (!('upgrade' in prize || 'special' in prize)) {
+      const pile = el('div', 'chip found thing', '◉');
+      put(pile, '◉'); pile.style.setProperty('--c', '#7a4a12'); pile.style.setProperty('--d', '#4f2e08');
+      const box = this.open(el('h2', '', `${prize.coins} coins!`), pile, el('p', '', 'Spend them in the Shop'), this.row(['Yay!', () => box.close(), 'buy']));
+      this.settle(box); burst(pile, 26, 210);
+      return;
+    }
     const g = this.game, u = 'upgrade' in prize ? UPGRADES.find(x => x.id === prize.upgrade)! : null, type = 'special' in prize ? prize.special : null;
     const d = type ? NODES[type] : tint(u!), chip = el('div', type ? 'chip found' : 'chip found thing', type ? labelOf(type, g.up) : u!.icon);
     chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
     const box = this.open(el('h2', '', u ? `${u.name}!` : `You found ${some(type!)}!`), chip,
       el('p', '', u ? upgradeAbout(u, g.up(u.id) - 1, g.up) : aboutOf(type!, g.up) + (powerOf(type!) ? `. Needs ${powerOf(type!)} ⚡` : '')),
-      ...(u ? [el('p', 'keep', '🎒 It is in your Collection')] : []), this.row(['Yay!', () => box.close(), 'buy']));
+      ...(u ? [el('p', 'keep', '🎒 It is in your Collection')] : []), ...('coins' in prize && prize.coins ? [el('p', 'keep', `And ${prize.coins} ◉ for the Shop!`)] : []), this.row(['Yay!', () => box.close(), 'buy']));
     if (u) box.addEventListener('close', () => { sound.play('upgrade'); this.cheer(u); }, { once: true });
     this.settle(box);
     burst(chip, 26, 210);
