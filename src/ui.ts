@@ -542,7 +542,7 @@ export class UI {
     if (!type) return;
     put($('tipName'), NODES[type].name);
     put($('tipAbout'), `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
-    put($('tipNow'), !n ? 'Tap a green square' : n.sucked ? 'Caught in a black hole!' : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
+    put($('tipNow'), !n ? 'Tap a green square' : n.stuck ? (g.hole ? 'Caught in a black hole!' : 'Stuck in a loop!') : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
     v.preview($<HTMLCanvasElement>('tipPiece'), type, n?.rot);
     tip.classList.toggle('loose', !card);
     const w = tip.offsetWidth, h = tip.offsetHeight, side = this.right(), shelf = $('shelf').getBoundingClientRect(), peers = $('peers').getBoundingClientRect();
@@ -565,6 +565,7 @@ export class UI {
     const g = this.game;
     if (this.view.placing) return ''; // the card has its own tip
     if (g.hole) return 'A black hole! One Entangler is feeding another. Turn, move or remove a piece on the purple path to fix it';
+    if (g.loop) return 'Going round and round! These numbers would never stop. Turn, move or remove a piece on the red path to fix it';
     if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
     if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
     if (!gte(g.peak, 4n)) return 'Every ⏱ makes numbers!';

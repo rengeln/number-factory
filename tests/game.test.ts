@@ -214,6 +214,26 @@ test('a new ring is always worth more than upgrading the plants before it', () =
     expect(gte(plantNeed(d, all), plantNeed(d - 1, none))).toBe(true); // still a step up
   }
 });
+test('any loop stops the factory until it is broken', () => {
+  const g = rich(), exit = only(g, 'exit'), RING = [[5, 5, N], [6, 5, E], [6, 6, S], [5, 6, W]] as const;
+  put(g, 'seven', exit.cx, exit.cy - 1); expect([g.running, g.gain]).toEqual([true, 7n]);
+  const ring = RING.map(([x, y, r]) => put(g, 'inc', x, y, r));
+  expect([g.loop, g.running, g.hole, g.short]).toEqual([true, false, false, false]);
+  expect(ring.every(n => n.stuck && n.made === null)).toBe(true); expect(only(g, 'seven').stuck).toBe(false);
+  const was = g.total; run(g, 30); expect([g.total === was, g.collectAway(1000)]).toEqual([true, 0n]);
+  expect(fromText(toText(g)).game.loop).toBe(true);
+  g.rotate(ring[0].id); expect([g.loop, g.running]).toEqual([false, true]);
+});
+test('a number joining a loop gives the same answer whatever was built first', () => {
+  const RING = [[5, 5, N], [6, 5, E], [6, 6, S], [5, 6, W]] as const, results = [0, 1, 2, 3].map(k => {
+    const g = rich({ 'inc.way': 1 });
+    if (k % 2) put(g, 'generator', 5, 4, S);
+    for (let i = 0; i < 4; i++) { const [x, y, r] = RING[(i + k) % 4]; put(g, 'inc', x, y, r); }
+    if (!(k % 2)) put(g, 'generator', 5, 4, S);
+    return [g.loop, g.running, RING.map(([x, y]) => g.nodeAt(x, y)!.made)];
+  });
+  for (const r of results) expect(r).toEqual([true, false, [null, null, null, null]]);
+});
 test('a loop makes nothing instead of hanging', () => {
   const g = rich();
   const loop = [[5, 5, N], [6, 5, E], [6, 6, S], [5, 6, W]].map(([x, y, r]) => put(g, 'inc', x, y, r));
@@ -572,7 +592,7 @@ test('feeding an Entangler into an Entangler makes a black hole, which stops eve
   expect([g.hole, g.up('hole'), a.made, far.made]).toEqual([false, 0, 7n, 7n]);
   put(g, 'round', -5, -6); g.move(far.id, -4, -6); // by way of another piece
   expect([g.hole, g.running, g.up('hole'), a.made, far.made]).toEqual([true, false, 1, null, null]);
-  expect([a, far, src].map(n => n.sucked)).toEqual([true, true, false]);
+  expect([a, far, src].map(n => n.stuck)).toEqual([true, true, false]);
   expect(g.events.filter(e => e.kind === 'hole').length).toBe(1);
   const was = g.total; run(g, 30); expect([g.total === was, g.collectAway(1000)]).toEqual([true, 0n]);
   const back = fromText(toText(g)).game; expect([back.hole, back.up('hole'), back.events.length]).toEqual([true, 1, 0]);

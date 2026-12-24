@@ -103,7 +103,7 @@ export function fromText(text: string): { game: Game; at: number } {
   // Before version 14 powerful pieces needed less power, and near plants gave more power. A factory whose power came from one of those plants, or down a line of Stackers from before version 11, when they went straight on,
   // would be stuck. Powerful pieces are refunded, newest first, until it runs.
   // In version 16 far-away power went.
-  if (s.v < 16) for (const n of [...g.nodes.values()].reverse()) if (!g.running && !g.isFixed(n.id) && powerOf(n.type)) g.remove(n.id);
+  if (s.v < 16) for (const n of [...g.nodes.values()].reverse()) if (g.short && !g.isFixed(n.id) && powerOf(n.type)) g.remove(n.id);
   return { game: g, at: Number(s.at) || Date.now() };
 }
 

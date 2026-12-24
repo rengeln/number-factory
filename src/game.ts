@@ -26,8 +26,8 @@ export interface GNode {
   useful: boolean;
   /** An Entangler whose number counts towards what they all make. */
   shares?: boolean;
-  /** On the way from one Entangler into another, which makes a black hole. */
-  sucked?: boolean;
+  /** Part of a loop, or on the way from one Entangler into another, which makes a black hole. */
+  stuck?: boolean;
   /** A Power Plant fed by a Supercharger. */
   boost?: boolean;
   /** Name of its trick, if it worked. */
@@ -102,6 +102,8 @@ export class Game {
   running = true;
   /** One Entangler feeds another, so everything has stopped. */
   hole = false;
+  /** Numbers go round in a circle somewhere, so everything has stopped. */
+  loop = false;
 
   /** The seed decides where Power Plants, chests and puzzle boxes are, and the puzzles. */
   constructor(public seed: number) { this.claim(0, 0); }
@@ -334,7 +336,7 @@ export class Game {
       n.got = n.ins.map(() => null);
       n.feeds = n.outs.map(() => null);
       if (n.recipe) n.want = puzzleNumber(n.recipe, this.up);
-      n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0; n.shares = n.sucked = n.boost = false;
+      n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0; n.shares = n.stuck = n.boost = false;
     }
     // A way out feeds the piece it faces, if that piece has a way in on the touching side.
     const source = new Map<string, GNode>();
@@ -345,7 +347,7 @@ export class Game {
       n.feeds[i] = next.id;
       source.set(`${next.id}.${port}`, n);
     });
-    // A piece in a loop waits for itself forever, so it makes nothing.
+    this.loop = this.findLoops();
     const seen = new Set<number>();
     const visit = (n: GNode) => {
       if (seen.has(n.id)) return;
@@ -357,6 +359,7 @@ export class Game {
         return s.made;
       });
       if (fixed(n)) { n.made = n.got.reduce<Num>((a, v) => add(a, v ?? 0n), 0n); return; }
+      if (n.stuck) return; // it would be waiting for itself
       if (n.type === 'entangler') return; // worked out already, all together
       // Bought ways in are optional: enough numbers is enough, whichever sides they use.
       const here = n.got.filter((v): v is Num => v !== null);
@@ -369,11 +372,11 @@ export class Game {
     // any route, the answer would have to include itself: that is a black hole, and nothing comes out.
     const tied = [...this.nodes.values()].filter(n => n.type === 'entangler'), after = new Set<GNode>(), next = [...tied];
     for (let n = next.pop(); n; n = next.pop()) for (const f of n.feeds) { const to = f === null ? undefined : this.nodes.get(f)!; if (to && !after.has(to)) { after.add(to); next.push(to); } }
-    const back = tied.filter(n => after.has(n));
+    const back = tied.filter(n => after.has(n)), walked = new Set<GNode>();
     this.hole = back.length > 0;
     for (let n = back.pop(); n; n = back.pop()) {
-      if (n.sucked || !(after.has(n) || n.type === 'entangler')) continue;
-      n.sucked = true;
+      if (walked.has(n) || !(after.has(n) || n.type === 'entangler')) continue;
+      walked.add(n); n.stuck = true;
       n.ins.forEach((_, port) => { const s = source.get(`${n!.id}.${port}`); if (s) back.push(s); });
     }
     if (!this.hole) for (const n of tied) { visit(n); n.shares = n.got[0] !== null; }
@@ -400,8 +403,23 @@ export class Game {
       if (n.type === 'entangler') shared.forEach(use);
       n.ins.forEach((_, port) => { const s = source.get(`${n!.id}.${port}`); if (s && s.made !== null) use(s); });
     }
-    this.running = !this.hole && !this.short;
+    this.running = !this.hole && !this.loop && !this.short;
     if (this.hole && !this.up('hole')) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is kept, and from then on Entanglers multiply
+  }
+
+  /** Marks every piece that feeds itself, by any route. No order of working them out would be the right one, so a loop stops the factory. */
+  private findLoops(): boolean {
+    // Take away pieces that nothing feeds, over and over. Without loops that is all of them.
+    const left = new Set(this.nodes.values()), fed = new Map<GNode, number>(), ahead = (n: GNode) => n.feeds.flatMap(f => (f === null ? [] : [this.nodes.get(f)!]));
+    for (const n of left) for (const to of ahead(n)) fed.set(to, (fed.get(to) ?? 0) + 1);
+    const free = [...left].filter(n => !fed.get(n));
+    for (let n = free.pop(); n; n = free.pop()) { left.delete(n); for (const to of ahead(n)) { fed.set(to, fed.get(to)! - 1); if (!fed.get(to)) free.push(to); } }
+    // What is left is in a loop, or fed by one.
+    for (const n of left) {
+      const seen = new Set<GNode>(), next = ahead(n);
+      for (let to = next.pop(); to && !n.stuck; to = next.pop()) { if (to === n) n.stuck = true; else if (!seen.has(to)) { seen.add(to); next.push(...ahead(to)); } }
+    }
+    return left.size > 0;
   }
 
   // ---- Running ----

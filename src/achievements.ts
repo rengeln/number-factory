@@ -52,7 +52,6 @@ export class Facts {
   }
   /** Everything a piece's number came from, itself included. */
   roots(n: GNode, seen = new Set<GNode>()): Set<GNode> { if (!seen.has(n)) { seen.add(n); this.feeders(n).forEach(f => this.roots(f, seen)); } return seen; }
-  loop() { return this.pieces.some(n => n.made === null && this.feeders(n).some(f => this.roots(f).has(n))); }
   /** One number split in two, then added back together. */
   reunion() {
     return this.of('adder').some(n => {
@@ -173,7 +172,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   feat('tricks', 'noinc', '🚫', 'No pluses', 'Make 1,000 ★ in one ⏱ with no Incrementers on the floor', 2, c => c.makes(1000n) && !c.pieces.some(n => n.type === 'inc')),
   feat('tricks', 'green', '🌱', 'No power needed', 'Make 1 million ★ in one ⏱ without using any ⚡', 4, c => c.makes(pow10(6)) && !c.g.demand),
   feat('tricks', 'clean', '✨', 'Nothing wasted', 'Have 60 pieces or more, with every one working', 4, c => c.pieces.length >= 60 && c.busy.length === c.pieces.length),
-  feat('tricks', 'loop', '🎠', 'Merry-go-round', 'Join pieces in a loop that goes round and round', 2, c => c.loop()),
+  feat('tricks', 'loop', '🎠', 'Merry-go-round', 'Join pieces in a loop that goes round and round', 2, c => c.g.loop),
   feat('tricks', 'split', '🤝', 'Together again', 'Split a number in two, then add both parts back together', 3, c => c.reunion()),
   feat('tricks', 'copy', '🖨️', 'Copy that', 'Use all 3 ways out of a Copier', 2, c => c.of('copier').some(n => n.feeds.length >= 3 && n.feeds.every(f => f !== null && c.g.nodes.get(f)!.useful))),
   feat('tricks', 'pengine', '🔮', 'Prime power', 'Get a Prime Engine to do its trick', 2, c => c.trick('prime')),

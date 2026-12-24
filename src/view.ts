@@ -371,7 +371,7 @@ export class View {
     }
     if (g.hole !== this.wasHole) {
       this.wasHole = g.hole;
-      if (g.hole) { this.wasRunning = false; sound.play('hole'); this.shake(22); for (const n of g.nodes.values()) if (n.sucked && n.type === 'entangler') this.rings.push({ ...center(n.cx, n.cy), age: 0, size: 420 }); }
+      if (g.hole) { this.wasRunning = false; sound.play('hole'); this.shake(22); for (const n of g.nodes.values()) if (n.stuck && n.type === 'entangler') this.rings.push({ ...center(n.cx, n.cy), age: 0, size: 420 }); }
     }
     if (g.running !== this.wasRunning) { this.wasRunning = g.running; sound.play(g.running ? 'powerUp' : 'powerDown'); if (g.running) this.cheer(n => n.power > 0); else this.shake(10); }
   }
@@ -502,7 +502,7 @@ export class View {
     for (const n of all) this.node(n);
     for (const n of all) this.links(n, true);
     for (const n of all) if (n.type === 'box') this.plate(n);
-    if (g.hole) for (const n of all) if (n.type === 'entangler' && n.sucked && all.some(f => f.sucked && f.feeds.includes(n.id))) this.swirl(this.bodies.get(n.id)!);
+    if (g.hole) for (const n of all) if (n.type === 'entangler' && n.stuck && all.some(f => f.stuck && f.feeds.includes(n.id))) this.swirl(this.bodies.get(n.id)!);
     this.burst(dt);
     // Outline the square it will land on. Dropping on another piece swaps them.
     const under = aim && g.nodeAt(aim.cx, aim.cy);
@@ -622,7 +622,7 @@ export class View {
       if (!numbers) { // one long arrow, from the way out into the notch it fits
         c.save(); c.translate(x, y); c.rotate((n.outs[i] * Math.PI) / 2);
         c.beginPath(); for (const [px, py] of [[-16, -9], [9, -9], [9, -14], [12, -14], [25, 0], [12, 14], [9, 14], [9, 9], [-16, 9]]) c.lineTo(px, py);
-        c.closePath(); c.fillStyle = n.sucked && this.game.nodes.get(to!)?.sucked ? NODES.entangler.color : !live ? JOINED : b.pop > 0.3 ? GOLD : FLOW; c.fill(); c.restore();
+        c.closePath(); c.fillStyle = n.stuck && this.game.nodes.get(to!)?.stuck ? (this.game.hole ? NODES.entangler.color : NODES.inc.color) : !live ? JOINED : b.pop > 0.3 ? GOLD : FLOW; c.fill(); c.restore();
         return;
       }
       if (!near && (this.tags === 'none' || n.made === null || (this.tags === 'some' && !this.reaches(n, i)))) return;
