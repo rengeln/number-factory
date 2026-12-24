@@ -1,0 +1,781 @@
+// The buttons, menus and messages around the factory floor.
+import { ACHIEVEMENTS, Achievement, Facts, PAGES, Page } from './achievements';
+import {
+  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, primeBlock, RULES, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, plantPower, powerOf, upgradeAbout,
+} from './defs';
+import { GOAL, eraOf, goalAfter } from './eras';
+import { Game, GNode, Prize } from './game';
+import { cmp, Num, commas, digits, fmt, gte, isBig, milestone, short, sub } from './num';
+import { fromText, toText } from './save';
+import { sound } from './sound';
+import { CALM, Tags, View, exact, wrongText } from './view';
+
+/** Which numbers show between pieces, remembered on this device. */
+const TAG_KEY = 'number-factory.tags';
+const TAGS: Record<Tags, { next: Tags; word: string; says: string }> = {
+  some: { next: 'all', word: 'Working', says: 'Showing numbers that get somewhere' },
+  all: { next: 'none', word: 'All', says: 'Showing every number' },
+  none: { next: 'some', word: 'Off', says: 'Numbers are hidden. Tap a piece to see its own' },
+};
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag); if (cls) e.className = cls; if (text) put(e, text); return e;
+}
+const written = new WeakMap<HTMLElement, string>();
+/** Set an element's words. ★ (value), ⚡ (power), ⏱ (a pulse) and ◉ (a coin) become drawn icons. */
+function put(e: HTMLElement, t: string) {
+  if (written.get(e) === t) return;
+  written.set(e, t);
+  e.replaceChildren(...t.split(/([★⚡⏱◉])/).filter(Boolean).map(bit => {
+    const cls = { '★': 'star', '⚡': 'bolt', '⏱': 'watch', '◉': 'coin' }[bit];
+    if (!cls) return bit;
+    const i = document.createElement('i'); i.className = cls;
+    if (cls === 'watch' || cls === 'coin') { i.role = 'img'; i.ariaLabel = cls === 'coin' ? 'coins' : 'pulse'; } else i.ariaHidden = 'true';
+    return i;
+  }));
+}
+/** Restart a one-off CSS animation. */
+function play(e: Element, cls: string) { e.classList.remove(cls); void (e as HTMLElement).offsetWidth; e.classList.add(cls); }
+/** Stars burst out of something on the page. */
+function burst(from: Element, n = 14, reach = 130) {
+  if (CALM) return;
+  const r = from.getBoundingClientRect(), home = from.closest('dialog') ?? document.body;
+  for (let i = 0; i < n; i++) {
+    const s = document.createElement('i'), a = (i / n) * Math.PI * 2 + Math.random() * 0.5, d = reach * (0.5 + Math.random() * 0.6);
+    s.className = 'star spark'; s.style.left = `${r.left + r.width / 2}px`; s.style.top = `${r.top + r.height / 2}px`;
+    home.append(s);
+    s.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 1 }, { transform: `translate(calc(-50% + ${Math.cos(a) * d}px), calc(-50% + ${Math.sin(a) * d}px)) scale(1.3) rotate(${200 - Math.random() * 400}deg)`, opacity: 1, offset: 0.7 }, { transform: `translate(calc(-50% + ${Math.cos(a) * d}px), calc(-50% + ${Math.sin(a) * d + 40}px)) scale(0)`, opacity: 0 }],
+      { duration: 600 + Math.random() * 350, easing: 'cubic-bezier(.1,.8,.4,1)' }).onfinish = () => s.remove();
+  }
+}
+const CHEST = '<svg viewBox="-56 -48 112 96" width="190" aria-hidden="true"><g stroke="#26314a" stroke-width="5" stroke-linejoin="round"><rect x="-46" y="-6" width="92" height="44" rx="8" fill="#a8562a"/><path class="lid" d="M-46-6v-10q0-22 22-22h48q22 0 22 22v10z" fill="#c8743c"/><rect x="-11" y="-14" width="22" height="24" rx="5" fill="#ffd23d"/></g></svg>';
+
+/** Pages that fill the screen. Only one is open at a time. */
+const SHEETS = ['tree', 'awards', 'shop', 'things'] as const;
+type Sheet = (typeof SHEETS)[number];
+const openSheet = () => SHEETS.find(p => !$(p).hidden);
+const turnTo = (page?: Sheet) => { for (const p of SHEETS) $(p).hidden = p !== page; };
+/** Where to look for an object. */
+const WHERE = { shop: '🛒 In the Shop', box: '🔓 In a puzzle box', chest: '🧰 In a treasure chest' };
+/** The colour of what an object changes. */
+const tint = (u: UpgradeDef) => (u.group === 'factory' ? NODES.exit : u.group === 'power' ? NODES.plant : NODES[u.group]);
+
+type Piece = Basic | Special;
+/** Says which piece it is for, since many pieces have a "Reduce cost". An object's own name is enough. */
+const fullName = (u: UpgradeDef) => (!u.boxed && isBasic(u.group as Basic) && !u.name.includes(NODES[u.group as Basic].name) ? `${NODES[u.group as Basic].name}: ${u.name}` : u.name);
+
+export class UI {
+  view!: View;
+  private cards = new Map<Piece, { root: HTMLElement; price: HTMLElement; chip: HTMLElement }>();
+  private ups = new Map<string, { root: HTMLElement; name: HTMLElement; about: HTMLElement; cost: HTMLElement; wish: HTMLElement; ico: HTMLElement }>();
+  private heads = new Map<Group, HTMLElement>();
+  /** What there is to spend, shown on the Upgrades page. */
+  private purse = el('div', 'purse');
+  /** Wished upgrades already offered, so "Not yet" is respected until the chance comes round again. */
+  private asked = new Set<string>();
+  private groups = new Map<Group, HTMLElement>();
+  private lastMilestone: string;
+  /** How many wins were already noticed, and ones waiting for a quiet moment. */
+  private known: number;
+  private won: Win[] = [];
+  /** Prizes from opened boxes, not shown yet. */
+  private prizes: Prize[] = [];
+  /** Achievements already noticed, and medals waiting to be shown. */
+  private had: Set<string>;
+  private medals: Achievement[] = [];
+  private showing = false;
+  private rows = new Map<string, { root: HTMLElement; fill: HTMLElement; far: HTMLElement }>();
+  private tallies = new Map<Page, HTMLElement>();
+  /** What the Shop sells: special pieces and objects, by id. */
+  private wares = new Map<string, { root: HTMLElement; about: HTMLElement; have: HTMLElement; buy: HTMLElement; piece?: HTMLCanvasElement }>();
+  private finds = new Map<string, { root: HTMLElement; ico: HTMLElement; name: HTMLElement; about: HTMLElement; have: HTMLElement }>();
+  private kept = new Map<Special, { root: HTMLElement; piece: HTMLCanvasElement; about: HTMLElement; have: HTMLElement }>();
+  /** Things in the Collection when it was last open. */
+  private admired: number;
+  private quiet = 0;
+  private lastGain: Num;
+  private era: number;
+  /** The total on screen, rolling towards the real one. */
+  private shown: Num;
+  private nudge = 0;
+
+  constructor(private game: Game, private replace: (g: Game | null) => void) {
+    this.lastMilestone = milestone(game.best);
+    this.era = eraOf(game.best);
+    this.known = game.won;
+    this.had = new Set(game.got);
+    this.admired = this.owned();
+    this.lastGain = game.gain;
+    this.shown = game.total;
+    this.buildShelf();
+    this.buildTree();
+    this.buildAwards();
+    this.buildShop();
+    this.buildThings();
+    this.buildTools();
+    $('treeBtn').onclick = () => this.openTree();
+    $('awardBtn').onclick = () => this.openPage('awards');
+    $('shopBtn').onclick = () => this.openPage('shop');
+    $('thingsBtn').onclick = () => this.openPage('things');
+    $('medal').onclick = () => this.openPage('awards');
+    $('tagBtn').onclick = () => { this.setTags(TAGS[this.view.tags].next); this.toast(TAGS[this.view.tags].says); };
+    $('menuBtn').onclick = () => this.menu();
+    $('total').onclick = () => this.digits();
+    $('soundBtn').onclick = () => { const on = !(sound.music || sound.effects); sound.set('music', on); sound.set('effects', on); this.speaker(); };
+    this.speaker();
+    // The panel, shelf and tree make their own sounds.
+    document.addEventListener('click', e => {
+      const b = (e.target as Element).closest('button');
+      if (this.view.placing && !(e.target as Element).closest('#shelf, #floor')) { this.view.cancel(); this.tick(); } // any other button means "never mind"
+      if (b && !b.closest('.up, .ware, #tools, #shelf, .chestBtn')) sound.play('tap');
+    });
+  }
+  /** Call once the view is there. */
+  start() { const t = localStorage.getItem(TAG_KEY) as Tags; this.setTags(t in TAGS ? t : 'some'); }
+  private setTags(t: Tags) {
+    this.view.tags = t;
+    localStorage.setItem(TAG_KEY, t);
+    const b = $('tagBtn');
+    put(b.children[0] as HTMLElement, '12'); put(b.children[1] as HTMLElement, TAGS[t].word);
+    b.className = `big ${t}`; b.setAttribute('aria-label', `Numbers between pieces: ${TAGS[t].word}`);
+  }
+  private speaker() { put($('soundBtn'), sound.music || sound.effects ? '🔊' : '🔇'); }
+
+  /** Say no, with a buzz. */
+  nope = (text: string, shake?: Element) => { this.toast(text); sound.play('no'); if (shake) play(shake, 'nope'); };
+
+  /** Every drawn frame: roll the total towards its real value. */
+  frame(dt: number) {
+    const now = this.game.total, was = this.shown;
+    if (now !== was) {
+      if (isBig(now) || isBig(was)) this.shown = now;
+      else {
+        const gap = now - was, part = (gap * BigInt(Math.max(1, Math.round((1 - Math.exp(-dt * 9)) * 1000)))) / 1000n;
+        this.shown = part === 0n ? (gap > -3n && gap < 3n ? now : was + (gap > 0n ? 1n : -1n)) : was + part;
+      }
+    }
+    put($('total'), `★${fmt(this.shown)}`);
+    this.follow();
+  }
+  /** What each pulse makes, as big and lively as the total. */
+  private score() {
+    const g = this.game, now = g.running ? g.gain : 0n, change = cmp(now, this.lastGain);
+    put($('gain'), g.running ? `+${fmt(now)} ★` : 'Stopped!');
+    $('rate').classList.toggle('off', !g.running);
+    if (change) play($('rate'), change > 0 ? 'up1' : 'down1');
+    this.lastGain = now;
+    const { next } = goalAfter(g), prize = $('prize');
+    const d = next?.piece && NODES[next.piece], sale = next?.upgrade;
+    prize.className = d ? 'chip' : '';
+    if (d) { prize.style.setProperty('--c', d.color); prize.style.setProperty('--d', d.dark); }
+    put(prize, d ? labelOf(next!.piece!, g.up) : sale ? '🔧' : !next ? '🏆' : cmp(next.at, GOAL) === 0 ? '🏆' : '🌈');
+    put($('goal'), !next ? 'Googolplex champion!' : `${d ? 'New piece' : sale ? 'New upgrade' : cmp(next.at, GOAL) === 0 ? 'Beat the game' : 'New colors'} at ${fmt(next.at)} ★/⏱`);
+  }
+  /** A flying star landed on the total. */
+  bank() { play($('total'), 'bump'); }
+
+  toast = (text: string, party = false) => {
+    const t = el('div', party ? 'toast party' : 'toast', text);
+    if (!party) $('toasts').querySelectorAll('.toast:not(.party)').forEach(x => x.remove());
+    $('toasts').append(t);
+    setTimeout(() => t.remove(), party ? 3500 : 1800);
+  };
+
+  place = (type: Piece, cx: number, cy: number) => {
+    const g = this.game;
+    if (!g.hasLand(cx, cy)) return this.nope('You need to buy that land first');
+    if (g.nodeAt(cx, cy)) return this.nope('That spot is full');
+    const made = g.build(type, cx, cy);
+    if (!made) return void this.lacks(type);
+    this.view.placing = null;
+    this.view.thump(made.id, 'place', made.spent || undefined);
+    this.view.sel = { kind: 'node', id: made.id };
+    this.tick();
+  };
+
+  /** Says why a piece can't be put down, if it can't. */
+  private lacks(type: Piece): boolean {
+    const g = this.game;
+    if (isSpecial(type)) {
+      if (g.spare(type) > 0) return false;
+      this.nope(`Every ${NODES[type].name} is already on the floor`, this.cards.get(type)!.root);
+      return true;
+    }
+    if (gte(g.total, g.priceOf(type))) return false;
+    this.nope(`You need ${fmt(sub(g.priceOf(type), g.total))} ★ more`, this.cards.get(type)!.root);
+    return true;
+  }
+
+  private buildShelf() {
+    for (const type of [...BASICS, ...SPECIALS]) {
+      const d = NODES[type], root = el('button', isSpecial(type) ? 'card special' : 'card'), chip = el('div', 'chip', labelOf(type, this.game.up)), price = el('small');
+      chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
+      root.setAttribute('aria-label', d.name);
+      root.append(chip, price);
+      let from: { x: number; y: number } | null = null, dragging = false;
+      const drop = () => { from = null; dragging = false; };
+      root.onpointerdown = e => { if (e.button) return; this.dropDrag = drop; from = { x: e.clientX, y: e.clientY }; dragging = false; if (e.isTrusted) root.setPointerCapture(e.pointerId); };
+      root.onpointermove = e => {
+        if (!from) return;
+        if (!dragging && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 14) {
+          if (this.lacks(type)) { from = null; return; }
+          dragging = true; this.view.placing = type; this.view.select(null);
+        }
+        if (dragging) this.view.ghost = { x: e.clientX, y: e.clientY };
+      };
+      root.onpointercancel = () => { if (dragging) this.view.placing = null; from = null; dragging = false; this.view.ghost = null; };
+      root.onpointerup = e => {
+        if (!from) return;
+        from = null; this.view.ghost = null;
+        if (dragging) {
+          dragging = false;
+          const over = document.elementFromPoint(e.clientX, e.clientY);
+          const c = this.view.cellUnder({ x: e.clientX, y: e.clientY });
+          if (over?.id === 'floor') this.place(type, c.cx, c.cy);
+          this.view.placing = null;
+        } else if (this.view.placing === type) this.view.placing = null;
+        else if (!this.lacks(type)) { this.view.placing = type; this.view.select(null); }
+      };
+      $('shelf').append(root);
+      this.cards.set(type, { root, price, chip });
+    }
+  }
+
+  private buildTree() {
+    const tree = $('tree'), top = el('div', 'top'), close = el('button', 'close', '✕');
+    close.setAttribute('aria-label', 'Close upgrades');
+    close.onclick = () => { tree.hidden = true; };
+    top.append(el('h2', '', '🔧 Upgrades'), this.purse, close);
+    tree.replaceChildren(top);
+    for (const group of (['factory', ...BASICS] as Group[]).filter(x => FOR_SALE.some(u => u.group === x))) {
+      const box = el('section', 'group'), d = isBasic(group as Basic) ? NODES[group as Basic] : null;
+      const head = el('h3', '', d ? d.name : 'Whole factory'), grid = el('div', 'grid');
+      box.style.setProperty('--c', d ? d.color : '#33405c');
+      box.append(head, grid);
+      for (const u of FOR_SALE.filter(x => x.group === group)) {
+        const root = el('div', 'up'), ico = el('div', 'ico', u.icon), buy = el('button', 'get'), mid = el('div'), name = el('b'), about = el('span'), cost = el('div', 'cost'), wish = el('button', 'wish');
+        mid.append(name, about);
+        buy.append(ico, mid, cost);
+        root.append(buy, wish);
+        buy.onclick = () => {
+          const g = this.game, lv = g.up(u.id);
+          if (lv >= u.max) return;
+          if (this.buy(u)) { burst(cost); play(root, 'bought'); return; }
+          this.nope(g.canSeeUpgrade(u.id) ? `You need ${fmt(sub(u.price(lv), g.total))} ★ more` : this.needs(u), root);
+          if (!g.wish.has(u.id)) play(wish, 'bump');
+        };
+        wish.onclick = () => {
+          const { wish: list } = this.game;
+          if (list.delete(u.id)) sound.play('tap');
+          else { list.add(u.id); this.asked.delete(u.id); sound.play('pick'); burst(wish, 8, 70); this.toast(`I'll tell you when you can get it!`); }
+          this.tick();
+        };
+        grid.append(root);
+        this.ups.set(u.id, { root, name, about, cost, wish, ico });
+      }
+      tree.append(box);
+      this.groups.set(group, box);
+      this.heads.set(group, head);
+    }
+  }
+
+  private buy(u: UpgradeDef): boolean {
+    if (!this.game.buyUpgrade(u.id)) return false;
+    this.toast(`${fullName(u)}!`);
+    sound.play('upgrade');
+    this.cheer(u);
+    this.tick();
+    return true;
+  }
+  /** Everything an upgrade changes hops. */
+  private cheer(u: UpgradeDef) {
+    this.view.cheer((n: GNode) => (u.group === 'factory' ? !this.game.isFixed(n.id) : u.group === 'power' ? n.type === 'plant' : n.type === u.group || (n.type === 'box' && isBasic(u.group as Basic)))); // a box's number can change too
+  }
+
+  // ---- Achievements and the Shop ----
+  private openPage(id: Sheet) {
+    turnTo(id);
+    $('medal').hidden = true;
+    $(id).scrollTop = 0; this.view.cancel(); this.view.select(null); this.tick();
+  }
+  /** The bar along the top of a full-screen page: its name, what there is to spend, and a way out. */
+  private top(page: string, title: string, purse: HTMLElement) {
+    const top = el('div', 'top'), close = el('button', 'close', '✕');
+    close.setAttribute('aria-label', 'Close');
+    close.onclick = () => { $(page).hidden = true; };
+    top.append(el('h2', '', title), purse, close);
+    return top;
+  }
+  private medalCount = el('div', 'purse');
+  private coinCount = el('div', 'purse');
+  private buildAwards() {
+    const page = $('awards');
+    page.replaceChildren(this.top('awards', '🏆 Achievements', this.medalCount));
+    for (const [id, p] of Object.entries(PAGES) as [Page, (typeof PAGES)[Page]][]) {
+      const box = el('section', 'group'), head = el('h3', '', p.name), grid = el('div', 'grid');
+      box.style.setProperty('--c', p.color);
+      for (const a of ACHIEVEMENTS.filter(x => x.page === id)) {
+        const root = el('div', 'award'), mid = el('div'), bar = el('div', 'bar'), fill = el('i'), far = el('small');
+        mid.append(el('b', '', a.name), el('span', '', a.about));
+        if (a.to && a.to > 1) { bar.append(fill); mid.append(bar, far); }
+        root.append(el('div', 'ico', a.icon), mid, el('div', 'pay', `${a.coins} ◉`));
+        grid.append(root);
+        this.rows.set(a.id, { root, fill, far });
+      }
+      box.append(head, grid); page.append(box);
+      this.tallies.set(id, head);
+    }
+  }
+  private buildShop() {
+    const page = $('shop');
+    page.replaceChildren(this.top('shop', '🛒 Shop', this.coinCount), el('p', 'more', 'Achievements give you coins to spend here!'));
+    const list = (name: string, color: string, ids: string[]) => {
+      const box = el('section', 'group'), grid = el('div', 'grid');
+      box.style.setProperty('--c', color);
+      box.append(el('h3', '', name), grid); page.append(box);
+      for (const id of ids) {
+        const u = THINGS.find(x => x.id === id), type = id as Special, name = u ? u.name : NODES[type].name;
+        const root = el('div', 'ware'), piece = u ? undefined : el('canvas'), pic = piece ?? this.plate(u!), mid = el('div'), about = el('span', '', u ? upgradeAbout(u, 0, this.game.up) : ''), have = el('small'), buy = el('button', 'buy');
+        mid.append(el('b', '', name), about, have);
+        root.append(pic, mid, buy);
+        buy.onclick = () => {
+          const g = this.game, price = g.shopPrice(id);
+          if (g.up(id)) return this.nope('You have this one already!', root);
+          if (g.coins < price) return this.nope(`You need ${price - g.coins} ◉ more`, root);
+          sound.play('tap');
+          const d = this.open(el('h2', '', u ? `Buy the ${name}?` : `Buy a ${name}?`), el('p', 'digits', `${price} ◉`), el('p', '', `Coins you spend don't come back, but ${u ? 'it' : 'the piece'} is yours to keep.`),
+            this.row(['Buy it!', () => {
+              d.close();
+              if (!g.shop(id)) return;
+              sound.play('treasure'); burst(pic, 24, 190); play(root, 'bought');
+              this.toast(u ? `${name}! In your Collection now` : `${name} is on your shelf!`);
+              this.tick();
+            }, 'buy yes'], ['Not now', () => d.close()]));
+        };
+        grid.append(root);
+        this.wares.set(id, { root, piece, about, have, buy });
+      }
+    };
+    list('Objects', '#8a2f6b', THINGS.filter(u => u.coins).map(u => u.id));
+    list('Special pieces', '#c98a00', SPECIALS);
+  }
+  /** An object on a coloured plate. */
+  private plate(u: UpgradeDef) { const p = el('div', 'plate', u.icon); p.style.setProperty('--c', tint(u).color); return p; }
+  /** Everything found or bought that stays: objects, and special pieces. */
+  private owned() { const g = this.game; return THINGS.reduce((n, u) => n + g.up(u.id), g.found.length + g.bought.length); }
+  private thingCount = el('div', 'purse');
+  private buildThings() {
+    const page = $('things');
+    page.replaceChildren(this.top('things', '🎒 Collection', this.thingCount));
+    const list = (name: string, color: string) => {
+      const box = el('section', 'group'), grid = el('div', 'grid');
+      box.style.setProperty('--c', color); box.append(el('h3', '', name), grid); page.append(box);
+      return grid;
+    };
+    const objects = list('Objects', '#8a2f6b'), pieces = list('Special pieces', '#c98a00');
+    for (const u of THINGS) {
+      const root = el('div', 'ware find'), ico = this.plate(u), mid = el('div'), name = el('b'), about = el('span'), have = el('small');
+      mid.append(name, about, have); root.append(ico, mid); objects.append(root);
+      this.finds.set(u.id, { root, ico, name, about, have });
+    }
+    for (const type of SPECIALS) {
+      const root = el('div', 'ware find'), piece = el('canvas'), mid = el('div'), about = el('span'), have = el('small');
+      mid.append(el('b', '', NODES[type].name), about, have); root.append(piece, mid); pieces.append(root);
+      this.kept.set(type, { root, piece, about, have });
+    }
+  }
+  private thingsTick() {
+    const g = this.game;
+    put(this.thingCount, `${THINGS.filter(u => g.up(u.id)).length} of ${THINGS.length} objects`);
+    for (const u of THINGS) {
+      const r = this.finds.get(u.id)!, n = g.up(u.id), known = n > 0 || !!u.coins; // the Shop shows what it has anyway
+      r.root.classList.toggle('lost', !n);
+      put(r.ico, known ? u.icon : '?'); put(r.name, known ? u.name : '???');
+      put(r.about, n ? upgradeAbout(u, 0, g.up) : WHERE[placeOf(u)]);
+      put(r.have, n && u.max > 1 ? `You have ${n} of ${u.max}` : '');
+    }
+    for (const [type, r] of this.kept) {
+      const own = g.spare(type) + g.count(type);
+      r.root.classList.toggle('lost', !own);
+      this.view.preview(r.piece, type);
+      put(r.about, own ? `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}` : 'In a treasure chest or the Shop');
+      put(r.have, own ? `You have ${own}${g.count(type) ? `, ${g.count(type)} on the floor` : ''}` : '');
+    }
+  }
+  /** Show each new medal for a moment, one after another. A whole pile at once gets a single medal. */
+  private parade() {
+    const g = this.game;
+    if (g.got.size > this.had.size) for (const a of ACHIEVEMENTS) if (g.got.has(a.id) && !this.had.has(a.id)) { this.had.add(a.id); this.medals.push(a); this.unseen++; }
+    if (this.showing || !this.medals.length || !$('awards').hidden) { if (!$('awards').hidden) this.medals = []; return; }
+    const pile = this.medals.length > 3 ? this.medals.splice(0) : [this.medals.shift()!], coins = pile.reduce((n, a) => n + a.coins, 0), m = $('medal');
+    m.replaceChildren(el('div', 'ico', pile.length > 1 ? '🏆' : pile[0].icon), el('b', '', pile.length > 1 ? `${pile.length} achievements!` : pile[0].name), el('span', '', `+${coins} ◉`));
+    this.showing = true; m.hidden = false; play(m, 'show');
+    sound.play('trick'); burst(m, 10, 90);
+    setTimeout(() => { m.hidden = true; this.showing = false; }, 3200);
+  }
+  /** Keep both pages and their buttons up to date. */
+  /** Medals earned since the list was last opened. */
+  private unseen = 0;
+  private awardsTick() {
+    const g = this.game, coins = g.coins;
+    g.check();
+    this.parade();
+    const owned = this.owned();
+    if (openSheet() === 'things') this.admired = owned;
+    $('thingsBtn').hidden = !owned;
+    $('thingsCount').hidden = owned <= this.admired; put($('thingsCount'), `${owned - this.admired}`);
+    $('awardBtn').hidden = $('shopBtn').hidden = !g.got.size; // nothing to see before the first one
+    put($('coinText'), `${coins} ◉`);
+    if (!$('awards').hidden) this.unseen = 0;
+    $('awardCount').hidden = !this.unseen; put($('awardCount'), `${this.unseen}`);
+    $('shopBtn').classList.toggle('ready', [...this.wares.keys()].some(id => g.canShop(id)));
+    if (!$('awards').hidden) {
+      const facts = new Facts(g);
+      put(this.medalCount, `${g.got.size} of ${ACHIEVEMENTS.length} · ${coins} ◉`);
+      for (const a of ACHIEVEMENTS) {
+        const r = this.rows.get(a.id)!, done = g.got.has(a.id);
+        r.root.classList.toggle('done', done);
+        if (a.to && a.to > 1) { const n = done ? a.to : Math.max(0, Math.min(a.to, a.count!(facts))); r.fill.style.width = `${(100 * n) / a.to}%`; put(r.far, `${commas(BigInt(n))} of ${commas(BigInt(a.to))}`); }
+      }
+      for (const [id, head] of this.tallies) { const all = ACHIEVEMENTS.filter(a => a.page === id); put(head, `${PAGES[id].name} · ${all.filter(a => g.got.has(a.id)).length} of ${all.length}`); }
+    }
+    if (!$('shop').hidden) {
+      put(this.coinCount, `${coins} ◉`);
+      for (const [id, w] of this.wares) {
+        const price = g.shopPrice(id), type = id as Special, done = g.up(id) > 0;
+        if (w.piece) {
+          const own = g.spare(type) + g.count(type);
+          this.view.preview(w.piece, type);
+          put(w.about, `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
+          put(w.have, own ? `You have ${own}` : '');
+        }
+        put(w.buy, done ? '✓ Yours' : `${price} ◉`); w.buy.classList.toggle('poor', !done && coins < price); w.buy.classList.toggle('mine', done);
+      }
+    }
+    if (openSheet() === 'things') this.thingsTick();
+  }
+
+  private openTree() { this.openPage('tree'); }
+
+  /** What an upgrade is waiting for, besides money. */
+  private needs(u: UpgradeDef): string {
+    const b = this.game.blocked(u);
+    return b && b !== 'box' ? `Get your ${NODES[u.group as Basic].name}s to level ${b.level} first` : '';
+  }
+
+  private wants = (n: GNode) => (n.rule ? RULES[n.rule].about : `exactly ${exact(n.want!)}`);
+  /** Tapping a building says what it wants. */
+  inspect = (n: GNode) => {
+    const g = this.game;
+    sound.play('tap');
+    if (n.type === 'exit') return this.toast(aboutOf('exit', g.up));
+    if (n.type === 'box') {
+      const stuck = n.rule === 'prime' ? primeBlock(g.up, g.isUnlocked('round')) : 0;
+      if (stuck) return this.toast(`Everything you make is in the ${stuck} times table! Level up a Generator or Incrementer`);
+      return this.toast(`This box wants ${this.wants(n)}${n.made ? `. ${exact(n.made)}? ${wrongText(n, n.made)}` : ''}`);
+    }
+    const d = g.plantDistance(n);
+    this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Feed it ${short(plantNeed(d, g.up))} ★ or more to get ${plantPower(d, g.up)} ⚡`);
+  };
+
+  private buildTools() {
+    const chosen = () => { const s = this.view.sel; return s?.kind === 'node' ? this.game.nodes.get(s.id) : undefined; };
+    $('turnBtn').onclick = () => { const n = chosen(); if (n && this.game.rotate(n.id)) { sound.play('turn'); this.view.kick(n.id, 3); this.tick(); } };
+    $('delBtn').onclick = () => {
+      const n = chosen();
+      if (!n) return;
+      this.view.poof(n); this.game.remove(n.id); this.view.select(null);
+      if (n.spent) this.toast(`You got ${fmt(n.spent)} ★ back`); else if (isSpecial(n.type)) this.toast(`${NODES[n.type].name} is back on your shelf`);
+    };
+    $('landBtn').onclick = () => {
+      const g = this.game, s = this.view.sel;
+      if (s?.kind !== 'land') return;
+      const price = g.chunkPrice(s.x, s.y), got = g.buyChunk(s.x, s.y);
+      if (!got) return this.nope(`You need ${fmt(sub(price, g.total))} ★ more`);
+      this.view.select(null); this.view.unfold(s.x, s.y); this.view.fit();
+      if (got.found) this.treasure(got.found);
+    };
+    // A long press on a touch screen also asks for a menu; only a real right-click means "never mind".
+    addEventListener('contextmenu', e => {
+      if ((e.target as Element).closest('input, textarea')) return;
+      e.preventDefault();
+      if ((e as PointerEvent).pointerType !== 'touch') this.never();
+    });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && !$<HTMLDialogElement>('dialog').open && !this.never()) turnTo(); });
+  }
+  /** Stop placing or carrying. */
+  private never() { this.dropDrag(); if (!this.view.cancel()) return false; sound.play('turn'); this.tick(); return true; }
+  private dropDrag: () => void = () => {};
+
+  /** The right-hand edge of the free part of the screen: the big buttons stand in a column there, or in a row on a phone. */
+  private right() { const r = $('peers').getBoundingClientRect(); return r.width && r.left > innerWidth / 2 && innerWidth > 640 ? r.left : innerWidth; }
+  /** Keep the big buttons beside whatever is chosen. */
+  private follow() {
+    const v = this.view, g = this.game, s = v.placing || v.carrying ? null : v.sel, at = v.spot(s), tools = $('tools');
+    tools.hidden = !at;
+    if (!s || !at) return;
+    const land = s.kind === 'land';
+    $('landBtn').hidden = !land; $('turnBtn').hidden = $('delBtn').hidden = land;
+    if (land) { const price = g.chunkPrice(s.x, s.y); put($('landCost'), `${short(price)} ★`); $('landBtn').classList.toggle('poor', !gte(g.total, price)); }
+    const side = this.right(), w = tools.offsetWidth, h = tools.offsetHeight, roof = document.querySelector('header .score')!.getBoundingClientRect().bottom + 6, floor = $('shelf').getBoundingClientRect().top - 8;
+    // Under a piece, or over it if there is no room. Low on land, so what is on it still shows.
+    let y = land ? at.y + at.half * 0.56 - h / 2 : at.y + at.half + 10;
+    if (!land && y + h > floor) y = at.y - at.half - 10 - h;
+    const x = Math.max(8, Math.min(side - w - 8, at.x - w / 2));
+    y = Math.min(floor - h, Math.max(x < 340 ? roof : 8, y));
+    tools.style.transform = `translate(${x}px, ${y}px)`;
+  }
+
+  /** What a piece does and where its numbers go in and out: above the card being placed, or out of the way of the chosen piece. */
+  private tip() {
+    const v = this.view, g = this.game, tip = $('tip'), card = v.placing, n = !card && !v.carrying && v.sel?.kind === 'node' ? g.nodes.get(v.sel.id) : undefined, type = card ?? n?.type as Piece | undefined;
+    tip.hidden = !type;
+    if (!type) return;
+    put($('tipName'), NODES[type].name);
+    put($('tipAbout'), `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
+    put($('tipNow'), !n ? 'Tap a green square' : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
+    v.preview($<HTMLCanvasElement>('tipPiece'), type, n?.rot);
+    tip.classList.toggle('loose', !card);
+    const w = tip.offsetWidth, h = tip.offsetHeight, side = this.right(), shelf = $('shelf').getBoundingClientRect(), peers = $('peers').getBoundingClientRect();
+    const low = side === innerWidth && peers.width ? Math.min(shelf.top, peers.top) : shelf.top, fit = (x: number) => Math.max(8, Math.min(side - w - 8, x));
+    if (card) {
+      const c = this.cards.get(card)!.root.getBoundingClientRect(), mid = Math.max(30, Math.min(innerWidth - 30, c.left + c.width / 2)), x = fit(mid - w / 2);
+      tip.style.left = `${x}px`; tip.style.top = `${low - h - 18}px`;
+      tip.style.setProperty('--at', `${Math.max(26, Math.min(w - 26, mid - x))}px`);
+      return;
+    }
+    // The first corner that hides neither the piece nor its buttons, starting just above the shelf.
+    const at = v.spot(v.sel)!, tools = $('tools').getBoundingClientRect(), panel = document.querySelector('header .score')!.getBoundingClientRect(), y = low - h - 12, top = innerWidth > 640 ? 12 : document.querySelector('header')!.getBoundingClientRect().bottom + 8;
+    const box = { l: Math.min(at.x - at.half, tools.left) - 6, r: Math.max(at.x + at.half, tools.right) + 6, t: Math.min(at.y - at.half, tools.top) - 6, b: Math.max(at.y + at.half, tools.bottom) + 6 };
+    const spots: [number, number][] = [[fit((side - w) / 2), y], [fit(0), y], [fit(side), y], [fit(panel.right + 10), top]];
+    const [x, y2] = spots.find(([x, y]) => x > box.r || x + w < box.l || y > box.b || y + h < box.t) ?? [fit(at.x - w / 2), Math.max(8, box.t - h)]; // or else right above the piece
+    tip.style.left = `${x}px`; tip.style.top = `${y2}px`;
+  }
+
+  private hint(): string {
+    const g = this.game;
+    if (this.view.placing) return ''; // the card has its own tip
+    if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
+    if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
+    if (!gte(g.peak, 4n)) return 'Every ⏱ makes numbers!';
+    if (g.nodes.size === 2 && gte(g.total, 4n)) return 'Try an Incrementer! Numbers turn the corner inside it';
+    const box = g.opened ? null : [...g.nodes.values()].find(n => n.type === 'box');
+    if (box) return `The puzzle box wants ${this.wants(box)}`;
+    if (!g.isUnlocked('adder')) return `Make ${fmt(g.goal)} ★/⏱ to win a new piece!`;
+    return '';
+  }
+
+  /** Refresh everything on screen. Called several times a second. */
+  tick() {
+    const g = this.game;
+    const title = g.owner ? `${g.owner}'s Number Factory` : 'Number Factory';
+    put($('title'), title);
+    if (document.title !== title) document.title = title;
+    this.score();
+    if (g.peak === 0n && !g.gain && !this.view.sel && ++this.nudge % 9 === 0) for (const n of g.nodes.values()) if (n.type === 'generator') this.view.kick(n.id, 7); // look at me!
+    put($('powerText'), `${g.demand} / ${g.supply}`);
+    $('power').hidden = !g.count('plant'); // nothing to say about power before the first Power Plant
+    $('power').classList.toggle('short', !g.running);
+
+    for (const [type, c] of this.cards) {
+      c.root.hidden = !g.isUnlocked(type);
+      if (c.root.hidden) continue;
+      put(c.chip, labelOf(type, g.up)); c.chip.classList.toggle('two', labelOf(type, g.up).includes(' '));
+      const spare = isSpecial(type) ? g.spare(type) : 0, price = isBasic(type) ? g.priceOf(type) : 0n, poor = !gte(g.total, price);
+      const watts = powerOf(type) ? ` ${powerOf(type)} ⚡` : '';
+      put(c.price, (isSpecial(type) ? `${spare} left` : price === 0n ? 'Free' : `${short(price)} ★`) + watts);
+      c.root.classList.toggle('poor', isSpecial(type) ? spare < 1 : poor);
+      c.root.classList.toggle('on', this.view.placing === type);
+    }
+    this.awardsTick();
+    let ready = 0;
+    put(this.purse, `${fmt(g.total)} ★`);
+    for (const u of FOR_SALE) {
+      const r = this.ups.get(u.id)!, lv = g.up(u.id), done = lv >= u.max, open = g.canSeeUpgrade(u.id), can = g.canBuy(u.id), wished = g.wish.has(u.id);
+      if (can) ready++; else this.asked.delete(u.id);
+      r.root.hidden = !g.onSale(u); // not won yet
+      const main = u.id === `${u.group}.val`, { levels, cost } = done ? { levels: 0, cost: 0n } : g.offer(u);
+      put(r.name, main ? `Level ${lv + 1} ➜ ${lv + 1 + levels}` : u.max === Infinity ? (lv ? `${u.name} · level ${lv}` : u.name) : u.max > 1 ? `${u.name} ${lv}/${u.max}` : u.name);
+      const stop = g.blocked(u);
+      put(r.about, `${upgradeAbout(u, Math.max(0, lv + levels - 1), g.up)}`);
+      put(r.cost, done ? '✓' : open ? `${short(cost)} ★` : stop && stop !== 'box' ? `🔒 Level ${stop.level}` : '');
+      if (main) put(r.ico, labelOf(u.group as Basic, g.up));
+      r.root.className = `up${main ? ' main' : ''}${done ? ' done' : can ? ' can' : open ? '' : ' locked'}${wished ? ' wished' : ''}`;
+      r.wish.hidden = done || (can && !wished);
+      put(r.wish, wished ? '❤️' : '🤍'); r.wish.setAttribute('aria-label', wished ? 'Stop wishing for this' : 'Wish for this'); r.wish.setAttribute('aria-pressed', String(wished));
+    }
+    for (const [group, head] of this.heads) if (hasLevel(group)) put(head, `${NODES[group].name} · level ${levelOf(group, g.up)}`);
+    for (const [group, box] of this.groups) box.hidden = !FOR_SALE.some(u => u.group === group && g.onSale(u)) || (isBasic(group as Basic) && !g.isUnlocked(group as Basic));
+    $('treeBtn').hidden = !FOR_SALE.some(u => g.up(u.id) || g.onSale(u)); // one less thing to look at until there is something in it
+    $('treeBtn').classList.toggle('ready', ready > 0);
+    $('treeCount').hidden = !ready; put($('treeCount'), `${ready}`);
+    if (this.view.sel?.kind === 'node' && !g.nodes.has(this.view.sel.id)) this.view.sel = null;
+    const h = this.hint();
+    $('hint').hidden = !h; put($('hint'), h);
+
+    this.tip();
+    document.documentElement.style.setProperty('--under', `${document.querySelector('header')!.getBoundingClientRect().bottom}px`); // clear of the panel, however tall it is
+    while (this.known < g.won) this.won.push(TRACK[this.known++]);
+    // Wait until nobody is in the middle of something.
+    if (!this.view.busy && !$<HTMLDialogElement>('dialog').open && !openSheet() && performance.now() > this.quiet) {
+      const wish = [...g.wish].find(id => g.canBuy(id) && !this.asked.has(id));
+      if (this.won.length) { const w = this.won.shift()!; if (w.piece) this.prize(w.piece); else this.sale(UPGRADES.find(u => u.id === w.upgrade)!); }
+      else if (this.prizes.length) this.reveal(this.prizes.shift()!);
+      else if (wish) this.offer(UPGRADES.find(u => u.id === wish)!);
+    }
+
+    const now = milestone(g.best);
+    if (now !== this.lastMilestone) {
+      this.lastMilestone = now;
+      const era = eraOf(g.best);
+      if (era > this.era) this.advance(era, now);
+      else if (now) { this.toast(this.reached(now), true); sound.play('milestone'); this.view.party(); }
+    }
+  }
+
+  private reached = (what: string) => `🎉 You made a ${what} in one ⏱!`.replace(/a (?=[aeiou])/, 'an ');
+  /** A new era: colours melt, a whoosh builds, then the new track drops with a party. */
+  private advance(era: number, name: string) {
+    this.era = era;
+    this.quiet = performance.now() + 4500;
+    this.view.paint.go(era); this.view.eraNow = era;
+    sound.setEra(era, true);
+    setTimeout(() => {
+      this.toast(this.reached(name), true);
+      this.view.party(true);
+      play($('flash'), 'go');
+      if (gte(this.game.best, GOAL)) this.win();
+    }, 1500);
+  }
+
+  // ---- Dialogs ----
+  private win() {
+    sound.play('win');
+    const cup = el('div', 'cup', '🏆'), who = this.game.owner || 'You';
+    const d = this.open(cup, el('h2', 'winner', `${who} beat the game!`), el('p', 'digits', 'You made a GOOGOLPLEX!'),
+      el('p', '', 'That is a 1 with a googol zeros after it. There is not enough room in the whole universe to write it down.'),
+      this.row(['Keep playing', () => { clearInterval(more); d.close(); }, 'buy']));
+    d.classList.add('gold');
+    d.addEventListener('close', () => { clearInterval(more); d.classList.remove('gold'); }, { once: true });
+    burst(cup, 30, 260);
+    const more = setInterval(() => { burst(cup, 18, 240); this.view.party(true); }, 1600);
+  }
+  private open(...kids: (HTMLElement | string)[]) {
+    const d = $<HTMLDialogElement>('dialog');
+    d.oncancel = null;
+    d.replaceChildren(...kids);
+    if (!d.open) d.showModal();
+    return d;
+  }
+  private row(...buttons: [string, (b: HTMLElement) => void, string?][]) {
+    const r = el('div', 'row');
+    for (const [text, go, cls] of buttons) { const b = el('button', cls ?? 'big', text); b.onclick = () => go(b); r.append(b); }
+    return r;
+  }
+
+  askName(done: () => void) {
+    const input = el('input'); input.maxLength = 16; input.value = this.game.owner; input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Name');
+    const go = () => { this.game.owner = input.value.trim(); d.close(); done(); };
+    input.onkeydown = e => { if (e.key === 'Enter') go(); };
+    const d = this.open(el('h2', '', 'Who owns this factory?'), input, this.row(['Start!', go, 'buy']));
+    input.focus();
+  }
+
+  away(text: string) { const d = this.open(el('h2', '', 'Welcome back!'), el('p', 'digits', `Your factory made ${text} ★`), this.row(['Yay!', () => d.close(), 'buy'])); }
+
+  /** A dialog that opens by itself ignores taps at first, so busy fingers don't answer it by accident. */
+  private settle(d: HTMLElement) { d.style.pointerEvents = 'none'; setTimeout(() => { d.style.pointerEvents = ''; }, 500); }
+  /** Something wished for can be bought now. */
+  private offer(u: UpgradeDef) {
+    const g = this.game, { levels, cost } = g.offer(u), icon = el('div', 'chip found', u.icon), d = isBasic(u.group as Basic) ? NODES[u.group as Basic] : NODES.exit;
+    icon.style.setProperty('--c', d.color); icon.style.setProperty('--d', d.dark);
+    this.asked.add(u.id);
+    const box = this.open(el('h2', '', '❤️ Your wish is ready!'), icon, el('p', 'digits', fullName(u)), el('p', '', upgradeAbout(u, g.up(u.id) + levels - 1, g.up)),
+      this.row([`Buy it! ${short(cost)} ★`, () => { burst(icon, 22, 190); box.close(); this.buy(u); }, 'buy yes'], ['Not yet', () => box.close()]));
+    this.settle(box);
+    sound.play('milestone'); burst(icon, 16, 170);
+  }
+
+  /** A new upgrade goes on sale. */
+  private sale(u: UpgradeDef) {
+    const g = this.game, icon = el('div', 'chip found', u.icon), d = isBasic(u.group as Basic) ? NODES[u.group as Basic] : NODES.exit;
+    icon.style.setProperty('--c', d.color); icon.style.setProperty('--d', d.dark);
+    const box = this.open(el('h2', '', hasLevel(u.group) ? `You can level up ${NODES[u.group].name}${u.group === 'round' ? '' : 's'}!` : `New upgrade: ${fullName(u)}!`), icon, el('p', '', upgradeAbout(u, g.up(u.id), g.up)), el('p', 'digits', `${short(u.price(g.up(u.id)))} ★`),
+      this.row(['Show me!', () => { box.close(); this.openTree(); this.ups.get(u.id)!.root.scrollIntoView({ block: 'center' }); }, 'buy yes'], ['Later', () => box.close()]));
+    this.settle(box);
+    sound.play('treasure'); this.view.party(); burst(icon, 26, 210);
+  }
+
+  /** A new kind of piece, won for good. */
+  private prize(type: Basic) {
+    const d = NODES[type], chip = el('div', 'chip found', labelOf(type, this.game.up)), card = this.cards.get(type)!.root;
+    chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
+    const box = this.open(el('h2', '', `New piece: ${d.name}!`), chip, el('p', '', aboutOf(type, this.game.up) + (powerOf(type) ? `. Needs ${powerOf(type)} ⚡ from a Power Plant` : '')),
+      this.row(['Yay!', () => box.close(), 'buy']));
+    box.addEventListener('close', () => { card.scrollIntoView({ inline: 'center' }); play(card, 'fresh'); burst(card, 16); }, { once: true });
+    this.settle(box);
+    sound.play('treasure'); this.view.party(); burst(chip, 26, 210);
+  }
+
+  /** Three knocks open the chest. */
+  private treasure(prize: Prize) {
+    const chest = el('button', 'chestBtn'); chest.innerHTML = CHEST; chest.setAttribute('aria-label', 'Open the chest');
+    const show = () => this.reveal(prize);
+    let knocks = 0;
+    chest.onclick = () => {
+      play(chest, 'knock'); burst(chest, 5 + knocks * 4, 110);
+      if (++knocks < 3) { sound.play('knock'); return; }
+      sound.play('treasure'); this.view.party(); show();
+    };
+    this.open(el('h2', '', 'A treasure chest!'), chest, el('p', '', 'Tap it to open it!')).oncancel = e => { e.preventDefault(); show(); };
+  }
+  /** A box on the floor burst open. Its prize is shown as soon as nobody is in the middle of something. */
+  opened = (prize: Prize) => { this.prizes.push(prize); };
+  /** Shows what was in a chest or box. */
+  private reveal(prize: Prize) {
+    const g = this.game, u = 'upgrade' in prize ? UPGRADES.find(x => x.id === prize.upgrade)! : null, type = 'special' in prize ? prize.special : null;
+    const d = type ? NODES[type] : tint(u!), chip = el('div', type ? 'chip found' : 'chip found thing', type ? labelOf(type, g.up) : u!.icon);
+    chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
+    const box = this.open(el('h2', '', u ? `${u.name}!` : `You found a ${d.name}!`), chip,
+      el('p', '', u ? upgradeAbout(u, g.up(u.id) - 1, g.up) : aboutOf(type!, g.up) + (powerOf(type!) ? `. Needs ${powerOf(type!)} ⚡` : '')),
+      ...(u ? [el('p', 'keep', '🎒 It is in your Collection')] : []), this.row(['Yay!', () => box.close(), 'buy']));
+    if (u) box.addEventListener('close', () => { sound.play('upgrade'); this.cheer(u); }, { once: true });
+    this.settle(box);
+    burst(chip, 26, 210);
+  }
+
+  private digits() {
+    const g = this.game, n = digits(g.total);
+    const d = this.open(el('h2', '', fmt(g.total)), el('p', 'digits', isBig(g.total) ? 'Too many digits to show!' : commas(g.total)),
+      el('p', '', `${isBig(g.total) ? 'About ' : ''}${fmt(n)} digit${n === 1n ? '' : 's'}`),
+      el('p', '', `Most in one ⏱: ${fmt(g.best)} ★`), this.row(['OK', () => d.close(), 'buy']));
+  }
+
+  private toggle(what: 'music' | 'effects'): [string, (b: HTMLElement) => void] {
+    const say = () => `${what === 'music' ? '🎵 Music' : '🔔 Sounds'}: ${sound[what] ? 'on' : 'off'}`;
+    return [say(), b => { sound.set(what, !sound[what]); put(b, say()); this.speaker(); }];
+  }
+
+  private menu() {
+    const box = el('textarea'); box.value = btoa(encodeURIComponent(toText(this.game)));
+    box.setAttribute('aria-label', 'Save code');
+    const d = this.open(el('h2', '', 'Menu'),
+      this.row(['Keep playing', () => d.close(), 'buy'], ['Find my factory', () => { this.view.fit(); d.close(); }], ['Change name', () => this.askName(() => {})]),
+      this.row(this.toggle('music'), this.toggle('effects')),
+      el('h3', '', 'For grown-ups: save code'), box,
+      this.row(
+        ['Copy code', () => { box.select(); navigator.clipboard?.writeText(box.value).then(() => this.toast('Copied'), () => document.execCommand('copy')) ?? document.execCommand('copy'); }],
+        ['Load code', () => {
+          let g: Game;
+          try { g = fromText(decodeURIComponent(atob(box.value.trim()))).game; } catch { return void d.append(el('p', '', 'That code did not work. Nothing was changed.')); }
+          this.confirm('Replace this factory with the one in the code?', () => this.replace(g));
+        }],
+        ['Start over', () => this.confirm('Erase this factory and start again?', () => this.replace(null)), 'del'],
+      ));
+  }
+  private confirm(q: string, yes: () => void) {
+    const d = this.open(el('h2', '', q), this.row(['No, keep it', () => d.close(), 'buy'], ['Yes', yes, 'del']));
+  }
+}
