@@ -265,9 +265,9 @@ test('pieces are won by what one pulse makes, and kept', () => {
   const g = Game.fresh(1); g.total = 10_000n;
   g.rotate(only(g, 'generator').id);
   expect(g.canSeeUpgrade('stacker.cheap')).toBe(false);
-  g.ups['generator.val'] = 2; g.solve();
+  g.ups['generator.val'] = 1; g.solve();
   run(g, 5.1);
-  expect([g.best, g.isUnlocked('inc')]).toEqual([3n, false]); // plenty in the bank doesn't count
+  expect([g.best, g.isUnlocked('inc')]).toEqual([2n, false]); // plenty in the bank doesn't count
   g.ups['generator.val'] = 7; g.solve();
   expect(g.isUnlocked('inc')).toBe(false); // not until it pulses
   run(g, 5.1);
@@ -300,9 +300,10 @@ function most(pieces: ('inc' | 'round' | 'stacker')[], lands: string[]) {
 }
 test('the first three goals are puzzles that the pieces so far can solve', () => {
   const at = (piece: string) => TRACK.find(w => w.piece === piece)!.at;
-  expect(TRACK.slice(0, 3).map(w => [w.at, w.piece])).toEqual([[4n, 'inc'], [8n, 'round'], [20n, 'stacker']]);
-  // 4 and 8 are the very most the first land can hold. With Round Up it can make 17, in one spiral round the Exit, so 20 takes more land.
-  expect([most([], ['0,0']), most(['inc'], ['0,0']), most(['inc', 'round'], ['0,0'])]).toEqual([at('inc'), at('round'), 17n]);
+  expect(TRACK.slice(0, 3).map(w => [w.at, w.piece])).toEqual([[3n, 'inc'], [5n, 'round'], [20n, 'stacker']]);
+  // Generators alone make 4 at most, so 5 needs an Incrementer. With Round Up the first land can make 17, in one spiral round the Exit, so 20 takes more land.
+  expect([most([], ['0,0']), most(['inc'], ['0,0']), most(['inc', 'round'], ['0,0'])]).toEqual([4n, 8n, 17n]);
+  expect([gte(4n, at('inc')), gte(4n, at('round')), gte(8n, at('round')), gte(17n, at('stacker'))]).toEqual([true, false, true, false]);
   const g = Game.fresh(1); g.remove(only(g, 'generator').id); g.total = 10_000n;
   const start = g.total, sides = [0, 1, 2, 3], from = (d: number, n: number) => [1 - n * STEP[d][0], 1 - n * STEP[d][1]] as const;
   for (const d of sides) g.build('generator', ...from(d, 1), d);
@@ -330,7 +331,7 @@ test('however big a jump, only one thing is won, and the next always takes more'
   expect([back.won, back.goal]).toEqual([2, 1100n]);
   g.ups['generator.val'] = 1499; g.solve(); run(g, 60);
   expect([g.won, g.goal, g.isUnlocked('stacker'), g.isUnlocked('adder')]).toEqual([3, 1700n, true, false]);
-  expect([goalFor(0, 0n), goalFor(1, 4n), goalFor(2, 8n), goalFor(3, 20n)]).toEqual([4n, 8n, 20n, 35n]); // steady play gets the usual goals
+  expect([goalFor(0, 0n), goalFor(1, 4n), goalFor(2, 8n), goalFor(3, 20n)]).toEqual([3n, 5n, 20n, 35n]); // steady play gets the usual goals
 });
 test('doing well early does not put the Stacker out of reach, in factories already saved too', () => {
   const g = Game.fresh(1); g.won = winsFor('stacker') - 1; g.best = 25n; g.total = 400n; g.goal = 37n;

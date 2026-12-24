@@ -158,12 +158,12 @@ export interface Win { at: Num; piece?: Basic; upgrade?: string }
  * What the Exit must get in one pulse to win each thing, in order. Things are won one at a time and for good.
  * Each is a puzzle: can the pieces so far make this number? So only what changes the numbers is won here. What only makes stars come in faster
  * (criticals, Faster ⏱, cheaper land and so on) is on sale from the start, and its price decides when.
- * 4 is a Generator on every side of the Exit. 8 has an Incrementer on every side, and is the most the first land can make with those. 20 takes a Round Up on every side, and
+ * 3 is three Generators round the Exit, and 5 takes an Incrementer: Generators alone stop at 4. 20 takes a Round Up on every side, and
  * more land: one spiral on the first land gets to 17 and no further. From the Stacker on there are many ways. Piece upgrades only come after that.
  */
 export const TRACK: Win[] = [
-  { at: 4n, piece: 'inc' },
-  { at: 8n, piece: 'round' },
+  { at: 3n, piece: 'inc' },
+  { at: 5n, piece: 'round' },
   { at: 20n, piece: 'stacker' },
   { at: 35n, piece: 'adder' },
   { at: 55n, upgrade: 'generator.val' },

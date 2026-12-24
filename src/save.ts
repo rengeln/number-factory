@@ -96,7 +96,7 @@ export function fromText(text: string): { game: Game; at: number } {
     // Version 16 put critical chance before the Multiplier, and critical bonus before the Exponentiator.
     g.won = Math.max(0, Math.min(s.v >= 21 ? TRACK.length : WAS.length, s.v >= 16 || won <= 8 ? won : won === 13 ? 15 : won + 1));
     // Versions 17 and 19 put criticals first, 18 Round Up, and 20 Generator levels before the Adder. In 21 only what changes the numbers is won. Whoever had something keeps it, and gets what now comes before it.
-    if (s.v < 21) { const was = s.v < 17 ? WAS : s.v < 18 ? WAS17 : s.v < 19 ? WAS18 : s.v < 20 ? WAS19 : WAS20, had = [...(g.won || gte(g.best, 4n) || s.nodes.some(n => n.type === 'inc') ? ['inc'] : []), ...was.slice(0, g.won)]; next = was[g.won]; hadRound ||= had.includes('round'); g.won = TRACK.reduce((most, w, i) => (had.includes(w.piece ?? w.upgrade!) ? i + 1 : most), 0); }
+    if (s.v < 21) { const was = s.v < 17 ? WAS : s.v < 18 ? WAS17 : s.v < 19 ? WAS18 : s.v < 20 ? WAS19 : WAS20, had = [...(g.won || gte(g.best, TRACK[0].at) || s.nodes.some(n => n.type === 'inc') ? ['inc'] : []), ...was.slice(0, g.won)]; next = was[g.won]; hadRound ||= had.includes('round'); g.won = TRACK.reduce((most, w, i) => (had.includes(w.piece ?? w.upgrade!) ? i + 1 : most), 0); }
   }
   // Nothing anyone already has is taken away, nor anything that comes before it.
   else { hadRound ||= gte(g.best, ONCE.round!); TRACK.forEach(({ piece, upgrade }, i) => { if (piece ? gte(g.best, ONCE[piece]!) || s.ups[piece] || (now && s.nodes.some(n => n.type === piece)) : g.up(upgrade!)) g.won = i + 1; }); }

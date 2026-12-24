@@ -82,7 +82,7 @@ export function play(seed: number, think: number, ideas: number) {
       continue;
     }
     // Then a pinwheel round it, one arm at a time.
-    if (!g.isUnlocked('round') && !gte(g.gain, 8n)) {
+    if (!g.isUnlocked('stacker') && !gte(g.gain, 8n)) {
       if (g.total !== 0n && !g.count('inc') && gte(g.total, 4n)) clear(exit.id);
       for (let k = 0; k < 4; k++) {
         const [gx, gy] = [[-1, -1], [1, -1], [1, 1], [-1, 1]][k], [ix, iy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][k];

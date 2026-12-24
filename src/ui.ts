@@ -574,7 +574,7 @@ export class UI {
     if (g.loop) return 'Going round and round! These numbers would never stop. Turn, move or remove a piece on the red path to fix it';
     if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
     if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
-    if (!g.isUnlocked('inc')) return gte(g.peak, 4n) ? `Put a Generator on every side of the ★ to make ${fmt(g.goal)}!` : 'Every ⏱ makes numbers!';
+    if (!g.isUnlocked('inc')) return gte(g.peak, 3n) ? `Put more Generators around the ★ to make ${fmt(g.goal)}!` : 'Every ⏱ makes numbers!';
     if (!g.isUnlocked('round')) return g.count('inc') ? `Make ${fmt(g.goal)} ★/⏱ to win something new!` : 'Try an Incrementer! Numbers turn the corner inside it';
     if (!g.isUnlocked('stacker')) return g.chunks.size === 1 ? 'Round Up goes straight on, so it needs more room. Tap some land next door to buy it!' : `Make ${fmt(g.goal)} ★/⏱ to win something new!`;
     const box = g.opened ? null : [...g.nodes.values()].find(n => n.type === 'box');
