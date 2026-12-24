@@ -160,15 +160,15 @@ export interface Win { at: Num; piece?: Basic; upgrade?: string }
  * They can make 8 and no more, so Generator levels have to be on sale by then.
  */
 export const TRACK: Win[] = [
+  { at: 3n, upgrade: 'crit.chance' },
   { at: 5n, piece: 'adder' },
   { at: 8n, upgrade: 'generator.val' },
   { at: 12n, piece: 'round' }, // the first piece that goes straight on
   { at: 18n, piece: 'stacker' },
-  { at: 28n, upgrade: 'crit.chance' },
-  { at: 42n, upgrade: 'pulse' },
-  { at: 65n, upgrade: 'inc.val' },
-  { at: 100n, upgrade: 'round.val' },
-  { at: 160n, piece: 'splitter' },
+  { at: 30n, upgrade: 'pulse' },
+  { at: 50n, upgrade: 'inc.val' },
+  { at: 85n, upgrade: 'round.val' },
+  { at: 150n, piece: 'splitter' },
   { at: 270n, upgrade: 'stacker.val' }, // later than this and everything waits for it
   { at: 700n, upgrade: 'crit.bonus' },
   { at: 1300n, piece: 'multiplier' },
@@ -180,7 +180,7 @@ const PLACE = new Map(TRACK.map((w, i) => [w.piece ?? w.upgrade!, i]));
 PLACE.set('away', PLACE.get('pulse')!); // comes along with Faster ⏱
 /** How many things must be won to have this piece or upgrade. Lower costs and extra ways in or out come along with their piece's levels. */
 export const winsFor = (id: string) => (PLACE.get(id) ?? (id.includes('.') ? PLACE.get(`${id.split('.')[0]}.val`) : undefined) ?? -1) + 1;
-/** What a pulse must make for the next win. Always at least half as much again as the best so far, so one big jump can't win several things in a row. The first two are fixed: past 8 there would be no way on. */
+/** What a pulse must make for the next win. Always at least half as much again as the best so far, so one big jump can't win several things in a row. The first three are fixed: past 8 there would be no way on. */
 export function goalFor(won: number, best: Num): Num {
   if (won >= TRACK.length) return 0n;
   const at = TRACK[won].at, more = div(mul(best, 3n), 2n);
@@ -386,7 +386,7 @@ const thing = (id: string, group: Group, icon: string, name: string, about: stri
 export const UPGRADES: UpgradeDef[] = [
   { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up) => `⏱ every ${+pulseSeconds(id => (id === 'pulse' ? l + 1 : up(id))).toFixed(2)} seconds`, max: Infinity, price: endless(2.3, 0.75) },
   { id: 'land', group: 'factory', icon: '🗺️', name: 'Reduce land cost', about: l => `New land costs ${l + 2} times less`, max: Infinity, price: endless(3, 1.4) },
-  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: endless(2, 0.8) },
+  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: l => (l ? endless(2, 0.8)(l) : 20n) },
   { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical fires ${critPulses(id => (id === 'crit.bonus' ? l + 1 : up(id)))} ⏱ in a row`, max: 48, price: endless(3, 1) },
   { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: l => `Your factory makes ${+(100 * awayShare(() => l + 1)).toFixed(1)}% as much while you are away`, max: Infinity, price: endless(2.5, 0.8) },
   level('generator', 2.1, 0.78, v => `Generators make ${v}`),

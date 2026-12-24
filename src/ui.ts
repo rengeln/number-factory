@@ -578,7 +578,7 @@ export class UI {
     if (g.nodes.size === 2 && gte(g.total, g.priceOf('inc'))) return 'Try an Incrementer! Numbers turn the corner inside it';
     const box = g.opened ? null : [...g.nodes.values()].find(n => n.type === 'box');
     if (box) return `The puzzle box wants ${this.wants(box)}`;
-    if (!g.isUnlocked('adder')) return `Make ${fmt(g.goal)} ★/⏱ to win a new piece!`;
+    if (!g.isUnlocked('adder')) return `Make ${fmt(g.goal)} ★/⏱ to win something new!`;
     if (g.chunks.size === 1) return 'An Adder needs more room. Tap some land next door to buy it!';
     return '';
   }

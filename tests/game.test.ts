@@ -281,12 +281,12 @@ test('however big a jump, only one thing is won, and the next always takes more'
   const g = Game.fresh(1), gen = only(g, 'generator');
   g.rotate(gen.id); g.ups['generator.val'] = 999; g.solve(); // 1000 a pulse
   run(g, 60);
-  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('generator.val')]).toEqual([2, 1500n, false, true]);
+  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('generator.val')]).toEqual([3, 1500n, false, true]);
   const back = fromText(toText(g)).game;
-  expect([back.won, back.goal]).toEqual([2, 1500n]);
+  expect([back.won, back.goal]).toEqual([3, 1500n]);
   g.ups['generator.val'] = 1499; g.solve(); run(g, 60);
-  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('pulse')]).toEqual([3, 2300n, true, false]);
-  expect([goalFor(0, 0n), goalFor(1, 5n), goalFor(2, 8n)]).toEqual([5n, 8n, 12n]); // steady play gets the usual goals
+  expect([g.won, g.goal, g.isUnlocked('round'), g.canSeeUpgrade('pulse')]).toEqual([4, 2300n, true, false]);
+  expect([goalFor(0, 0n), goalFor(1, 3n), goalFor(2, 5n), goalFor(3, 8n)]).toEqual([3n, 5n, 8n, 12n]); // steady play gets the usual goals
 });
 test('factories from before upgrades were won keep every piece and upgrade they had', () => {
   const old = (best: string, ups = {}) => fromText(JSON.stringify({ v: 11, at: 1, owner: 'A', seed: 1, total: '1', peak: '900', biggest: '1', best, chunks: ['0,0'], ups, found: [], opened: 0, boxes: {}, nodes: [] })).game;
@@ -764,6 +764,17 @@ test('nobody loses a piece or upgrade when Round Up moves to the front', () => {
     expect(have).toEqual(expect.arrayContaining(was.slice(0, won)));
     expect(back.won - won).toBeLessThan(4);
     expect(back.up('round.val')).toBe(won > was.indexOf('round') ? 1 : 0); // a Round Up that went to 10 still does
+    expect(fromText(toText(back)).game.won).toBe(back.won);
+  }
+});
+test('nobody loses a piece or upgrade when criticals become the first upgrade', () => {
+  const was = ['adder', 'generator.val', 'round', 'stacker', 'crit.chance', 'pulse', 'inc.val', 'round.val', 'splitter', 'stacker.val', 'crit.bonus', 'multiplier', 'expander', 'land', 'expo'];
+  expect(TRACK.find(w => w.upgrade)!.upgrade).toBe('crit.chance');
+  for (let won = 0; won <= was.length; won++) {
+    const g = Game.fresh(1); g.won = won; g.best = 50n; g.goal = 75n; g.ups = { 'round.val': 2 };
+    const back = fromText(toText(g).replace(/"v":\d+/, '"v":18')).game;
+    // Whoever was past criticals already is just where they were. Anyone earlier gets them too.
+    expect([back.won, back.up('round.val')]).toEqual([won && won < 5 ? won + 1 : won, 2]);
     expect(fromText(toText(back)).game.won).toBe(back.won);
   }
 });
