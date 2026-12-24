@@ -2,7 +2,7 @@
 import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, plantPower, RULES } from './defs';
 import { Game, GNode, Prize } from './game';
 import { ERAS, Painter } from './eras';
-import { Num, cmp, commas, gte, short, sub } from './num';
+import { Num, cmp, commas, gte, short, sub, mul } from './num';
 import { sound } from './sound';
 
 export type Selection = { kind: 'node'; id: number } | { kind: 'land'; x: number; y: number } | null;
@@ -28,7 +28,7 @@ export const CELL = 112;
 const SIZE = 88, TAP = 9;
 type Pt = { x: number; y: number };
 type Mode = { m: 'none' } | { m: 'pan' } | { m: 'pinch' } | { m: 'node'; id: number; at: Pt };
-type Puff = { x: number; y: number; text: string; age: number; kind: 'score' | 'trick' | 'cost' | 'hit' };
+type Puff = { x: number; y: number; text: string; age: number; big?: number; kind: 'score' | 'trick' | 'cost' | 'hit' };
 /** A flying speck. Specks on the floor move with it; the rest are stuck to the screen. */
 type Speck = { x: number; y: number; vx: number; vy: number; fall: number; age: number; life: number; size: number; color: string; look: 'square' | 'dot' | 'star' | 'bolt'; spin: number; floor: boolean };
 /** How a piece looks right now, springing towards where it really is. */
@@ -63,6 +63,8 @@ export class View {
   private moved = false;
   private mode: Mode = { m: 'none' };
   private puffs: Puff[] = [];
+  /** The labels counting the pulses of a critical, and what they made together. */
+  private combo: Puff[] = [];
   private specks: Speck[] = [];
   private flyers: Flyer[] = [];
   private rings: { x: number; y: number; age: number; size: number }[] = [];
@@ -290,13 +292,14 @@ export class View {
       const live = [...g.nodes.values()].filter(n => n.made !== null && (!g.isFixed(n.id) || n.made !== 0n));
       const last = Math.max(1, ...live.map(depth)), gap = Math.min(0.07, Math.min(0.6, g.interval * 0.55) / last);
       const played = new Set<number>();
+      const extra = events.some(e => e.kind === 'critical' && e.nth > 1); // in the middle of a critical, whose own sounds are enough
       for (const n of live) {
         const d = depth(n);
         this.wait(d * gap, () => {
           const b = this.bodies.get(n.id);
-          if (b) { b.pop = 1; this.kick(n.id, n.type === 'exit' ? 7 : 4); }
-          if (n.type === 'exit') { sound.play('bank'); this.launch(n); }
-          else if (!played.has(d) && played.size < 9) { played.add(d); sound.chime(Math.min(d, 12), g.interval < 2 ? 0.028 : 0.045); }
+          if (b) { b.pop = 1; this.kick(n.id, (n.type === 'exit' ? 7 : 4) * (extra ? 0.6 : 1)); }
+          if (n.type === 'exit') { if (!extra) sound.play('bank'); this.launch(n, extra ? 2 : 8); }
+          else if (!extra && !played.has(d) && played.size < 9) { played.add(d); sound.chime(Math.min(d, 12), g.interval < 2 ? 0.028 : 0.045); }
         });
       }
       for (const e of events) {
@@ -317,12 +320,23 @@ export class View {
             return;
           }
           if (e.kind === 'critical') {
-            this.puffs.push({ x: c.x, y: c.y - 100, text: `Critical! ×${(e.tenths / 10).toFixed(1)}`, age: 0, kind: 'trick' });
-            this.spray(c, 26, 'star', [GOLD, '#fff'], { speed: 430, up: 80, life: 0.9, size: 17 });
-            this.rings.push({ ...c, age: 0, size: 260 });
-            this.kick(n.id, 11); this.shake(5); sound.play('critical'); this.launch(n);
+            const end = e.nth >= e.of, big = e.nth === 1 || end;
+            // One label counts the pulses and another adds up the stars. They stay up until the last pulse, and grow as it goes.
+            if (e.nth === 1 || !this.puffs.includes(this.combo[0])) { this.combo = [{ x: c.x, y: c.y - 112, text: '', age: 0, kind: 'trick' }]; this.puffs.push(...this.combo); }
+            if (e.nth > 1 && this.combo.length < 2) { const sum: Puff = { x: c.x, y: c.y + 24, text: '', age: 0, kind: 'score' }; this.combo.push(sum); this.puffs.push(sum); }
+            const [count, sum] = this.combo;
+            count.text = e.nth === 1 ? 'Critical!' : `Critical! ×${e.nth}`; count.big = Math.min(1.9, 1.2 + e.nth * 0.035);
+            if (sum) { sum.text = `+${short(mul(n.made ?? 0n, BigInt(e.nth)))} ★`; sum.big = Math.min(1.5, 1 + e.nth * 0.02); }
+            for (const p of this.combo) p.age = e.nth === 1 ? 0 : 0.12;
+            this.spray(c, big ? 26 : 7, 'star', [GOLD, '#fff'], { speed: big ? 430 : 330, up: 80, life: big ? 0.9 : 0.6, size: big ? 17 : 13 });
+            if (big || e.nth % 3 === 0) this.rings.push({ ...c, age: 0, size: big ? 260 : 170 });
+            this.shake(big ? 5 : 2);
+            if (big) this.kick(n.id, 11);
+            if (e.nth === 1) sound.play('critical'); else sound.strike(e.nth - 1);
+            if (end && e.of > 5) sound.play('trick');
             return;
           }
+          if (extra) return; // the critical's own label adds these up
           const [dx, dy] = STEP[e.side];
           this.puffs.push({ x: c.x + dx * 52, y: c.y + dy * 52, text: `+${this.label(e.val)} ★`, age: 0, kind: e.kind });
         });
@@ -330,9 +344,9 @@ export class View {
     }
     this.watchPower();
   }
-  private launch(exit: GNode) {
+  private launch(exit: GNode, most = 8) {
     if (CALM) { this.onBank(); return; }
-    const from = this.screen(center(exit.cx, exit.cy)), n = Math.min(8, 2 + Math.ceil(short(exit.made!).length / 2));
+    const from = this.screen(center(exit.cx, exit.cy)), n = Math.min(most, 2 + Math.ceil(short(exit.made!).length / 2));
     if (this.flyers.length > 40) return;
     for (let i = 0; i < n; i++) this.flyers.push({ from, bend: { x: from.x + (Math.random() - 0.5) * 420, y: from.y - 60 - Math.random() * 220 }, t: -i * 0.07, quick: 1.5 + Math.random() * 0.4 });
   }
@@ -508,7 +522,7 @@ export class View {
       p.age += dt;
       c.globalAlpha = Math.max(0, Math.min(1, 2.2 - p.age * 2));
       const y = p.y - 52 * (1 - (1 - Math.min(1, p.age)) ** 2), grow = Math.min(1, 0.4 + p.age * 6);
-      const big = (p.kind === 'score' ? 26 : p.kind === 'cost' ? 22 : 19) * grow, w = p.text.length * big * 0.62 + 26, h = big * 1.6;
+      const big = (p.kind === 'score' ? 26 : p.kind === 'cost' ? 22 : 19) * grow * (p.big ?? 1), w = p.text.length * big * 0.62 + 26, h = big * 1.6;
       this.box(p.x - w / 2, y - h / 2, w, h, h / 2);
       c.fillStyle = p.kind === 'trick' ? GOLD : p.kind === 'cost' ? '#fff' : p.kind === 'hit' ? NODES.box.dark : '#1a6847'; c.fill(); c.lineWidth = 3; c.strokeStyle = INK; c.stroke();
       this.text(p.text, p.x, y + 1, big, p.kind === 'score' || p.kind === 'hit' ? '#fff' : INK, w - 14);
@@ -582,7 +596,7 @@ export class View {
 
   /** A band round the Exit that fills up clockwise until the next pulse. */
   private timer(n: GNode) {
-    const c = this.ctx, b = this.bodies.get(n.id)!, g = this.game, r = 18, h = SIZE / 2 + 7, t = g.running ? Math.min(1, g.beat / g.interval) : 0;
+    const c = this.ctx, b = this.bodies.get(n.id)!, g = this.game, r = 18, h = SIZE / 2 + 7, t = !g.running ? 0 : g.burst ? 1 : Math.min(1, g.beat / g.interval); // full all through a critical
     const long = 8 * (h - r) + 2 * Math.PI * r;
     c.save(); c.translate(b.x, b.y); c.scale(b.size, b.size); c.lineCap = 'butt';
     c.beginPath(); c.moveTo(0, -h); c.arcTo(h, -h, h, 0, r); c.arcTo(h, h, 0, h, r); c.arcTo(-h, h, -h, 0, r); c.arcTo(-h, -h, 0, -h, r); c.closePath();

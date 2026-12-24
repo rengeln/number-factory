@@ -1,6 +1,6 @@
 // Things to be proud of. Each pays coins once, and coins buy special pieces in the Shop.
 // Nothing here can be missed for good: every one is about the factory as it is now, or a count that only goes up.
-import { BASICS, CHUNK, FOR_SALE, SPECIALS, THINGS, critTenths, distance, featureAt, levelOf, plantNeed } from './defs';
+import { BASICS, CHUNK, FOR_SALE, SPECIALS, THINGS, critPulses, distance, featureAt, levelOf, plantNeed } from './defs';
 import type { GNode, Game } from './game';
 import { Num, cmp, gte, isPrime, isSquare, mul, pow10, tower } from './num';
 
@@ -186,7 +186,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   feat('tricks', 'glue', '🖇️', 'Sticky numbers', 'Get a Concatenator to stick two numbers together', 2, c => c.of('concat').length > 0),
   count('tricks', 'crit1', '🎯', 'Critical!', 'Get a critical', 1, 1, stat('criticals')),
   count('tricks', 'crit2000', '💥', 'Super critical', 'Get 2,000 criticals', 3, 2000, stat('criticals')),
-  feat('tricks', 'crit8', '🚀', 'Knockout', 'Get your critical bonus up to 8.0', 4, c => critTenths(c.g.up) >= 80),
+  feat('tricks', 'crit8', '🚀', 'Knockout', 'Have criticals that fire 30 ⏱ in a row', 4, c => critPulses(c.g.up) >= 30),
   count('tricks', 'pulse', '⏰', 'Tick tock', 'Let ⏱ go round 5,000 times', 2, 5000, stat('pulses')),
 ];
 export const coinsFor = (got: Set<string>) => ACHIEVEMENTS.reduce((n, a) => n + (got.has(a.id) ? a.coins : 0), 0);

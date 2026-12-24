@@ -144,24 +144,24 @@ export const isSpecial = (t: NodeType): t is Special => (SPECIALS as string[]).i
 export interface Win { at: Num; piece?: Basic; upgrade?: string }
 /**
  * What the Exit must get in one pulse to win each thing, in order. Things are won one at a time and for good.
- * A piece and an upgrade take turns, so there is time to play with each. Generators and Incrementers are there from the start.
+ * Pieces and upgrades are mixed, so there is time to play with each. Criticals come early, when a few extra pulses mean the most. Generators and Incrementers are there from the start.
  * They can make 8 and no more, so Generator levels have to be on sale by then.
  */
 export const TRACK: Win[] = [
   { at: 5n, piece: 'adder' },
   { at: 8n, upgrade: 'generator.val' },
   { at: 12n, piece: 'stacker' },
-  { at: 25n, upgrade: 'pulse' },
-  { at: 40n, piece: 'splitter' },
-  { at: 65n, upgrade: 'inc.val' },
-  { at: 100n, piece: 'round' },
-  { at: 175n, upgrade: 'stacker.val' },
-  { at: 350n, upgrade: 'crit.chance' },
+  { at: 18n, upgrade: 'crit.chance' },
+  { at: 28n, upgrade: 'pulse' },
+  { at: 42n, upgrade: 'inc.val' },
+  { at: 65n, piece: 'splitter' },
+  { at: 100n, upgrade: 'crit.bonus' },
+  { at: 160n, upgrade: 'stacker.val' },
+  { at: 270n, piece: 'round' },
   { at: 700n, piece: 'multiplier' },
   { at: 1300n, upgrade: 'land' },
   { at: 2500n, piece: 'expander' },
   { at: 10_000_000n, upgrade: 'round.val' },
-  { at: pow10(16), upgrade: 'crit.bonus' },
   { at: pow10(48), piece: 'expo' },
 ];
 const PLACE = new Map(TRACK.map((w, i) => [w.piece ?? w.upgrade!, i]));
@@ -367,8 +367,8 @@ const thing = (id: string, group: Group, icon: string, name: string, about: stri
 export const UPGRADES: UpgradeDef[] = [
   { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up) => `⏱ every ${+pulseSeconds(id => (id === 'pulse' ? l + 1 : up(id))).toFixed(2)} seconds`, max: Infinity, price: endless(2.3, 0.75) },
   { id: 'land', group: 'factory', icon: '🗺️', name: 'Reduce land cost', about: l => `New land costs ${l + 2} times less`, max: Infinity, price: endless(3, 1.4) },
-  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, with extra ★`, max: Infinity, price: endless(3.4, 1) },
-  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical makes ${(critTenths(id => (id === 'crit.bonus' ? l + 1 : up(id))) / 10).toFixed(1)} times the ★`, max: Infinity, price: endless(12, 1.5) },
+  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: endless(2, 0.8) },
+  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical fires ${critPulses(id => (id === 'crit.bonus' ? l + 1 : up(id)))} ⏱ in a row`, max: 48, price: endless(3, 1) },
   level('generator', 2.1, 0.78, v => `Generators make ${v}`),
   { id: 'generator.way', group: 'generator', icon: '↔', name: 'More ways out', about: 'Generators push out of one more side', max: 3, price: at(4.3, 6.6, 9.6), level: l => [4, 8, 12][l] },
   cheap('generator'),
@@ -406,7 +406,7 @@ export const UPGRADES: UpgradeDef[] = [
   thing('crit.clover', 'factory', '🍀', 'Four-leaf clover', '5% more chance of a critical each ⏱', { coins: 8 }),
   thing('pulse.shoes', 'factory', '👟', 'Speedy shoes', '⏱ goes round a bit faster', { coins: 10 }),
   thing('land.map', 'factory', '🧭', 'Golden compass', 'New land costs 10 times less', { coins: 10 }),
-  thing('crit.gloves', 'factory', '🥊', 'Boxing gloves', 'Criticals hit harder: their bonus goes up by 1.0', { coins: 12 }),
+  thing('crit.gloves', 'factory', '🥊', 'Boxing gloves', 'Criticals hit harder: they fire 3 more ⏱', { coins: 12 }),
   thing('prime.more', 'prime', '👑', 'Prime crown', 'Prime Engines make primes 100 times bigger, not 10', { coins: 12 }),
   thing('square.more', 'square', '🧇', 'Perfect waffle', 'Square Engines make squares 100 times bigger, not 25', { coins: 12 }),
 ];
@@ -416,7 +416,9 @@ export const placeOf = (u: UpgradeDef): 'shop' | 'box' | 'chest' => (u.coins ? '
 export const upgradeAbout = (u: UpgradeDef, level: number, up: Up) => (typeof u.about === 'string' ? u.about : u.about(Math.min(level, u.max - 1), up));
 /** Always a little faster, but never quite a quarter of a second. */
 export const pulseSeconds = (up: Up) => (0.25 + 4.75 / (1 + 0.4 * up('pulse'))) * (up('pulse.shoes') ? 0.9 : 1);
-/** How often a pulse is critical. Levels add less and less, and never quite reach 3 in 4. */
-export const critChance = (up: Up) => (0.75 * up('crit.chance')) / (up('crit.chance') + 14) + 0.05 * up('crit.clover');
-/** Tenths a critical pulse is multiplied by: 20 is twice as much. */
-export const critTenths = (up: Up) => 20 + 2 * up('crit.bonus') + 10 * up('crit.gloves');
+/** How often a pulse is critical. The first level is 1 in 10. Levels add less and less, and never quite reach 6 in 10. */
+export const critChance = (up: Up) => (0.6 * up('crit.chance')) / (up('crit.chance') + 5) + 0.05 * up('crit.clover');
+/** How many pulses a critical fires in a row, counting the one that started it. */
+export const critPulses = (up: Up) => 2 + up('crit.bonus') + 3 * up('crit.gloves');
+/** Seconds before the nth extra pulse of a critical. They come faster and faster, and always faster than the ⏱ itself. */
+export const critGap = (nth: number) => Math.max(0.06, 0.17 * 0.9 ** (nth - 1));

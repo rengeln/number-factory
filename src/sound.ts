@@ -97,6 +97,13 @@ class Sound {
     const k = TRACKS[this.era], step = [1, 2, 3, 5, 6][i % 5] + 7 * Math.floor(i / 5);
     this.band!.tone({ t: this.ctx!.currentTime + after, f: hertz(note(k, step)), loud, type: 'triangle', fade: 0.25 });
   }
+  /** One more pulse of a critical. Each climbs a little, up to a top it stays near. */
+  strike(nth: number) {
+    if (!this.ready()) return;
+    const up = nth <= 14 ? nth : 11 + ((nth - 11) % 4);
+    this.chime(up, 0.09);
+    this.band!.tone({ t: this.ctx!.currentTime, f: 200, to: 90, loud: 0.13, fade: 0.06 });
+  }
   private ready() { return this.effects && this.band && this.ctx?.state === 'running'; }
 
   play(e: Effect) {

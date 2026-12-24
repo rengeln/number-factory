@@ -1,7 +1,7 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
   Basic, CHUNK, COINS, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
-  insOf, isBasic, isSpecial, critChance, critTenths, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, puzzleAt, puzzleNumber, pulseSeconds,
+  insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
 import { Num, add, cmp, div, gt, gte, mul, sub } from './num';
@@ -40,7 +40,7 @@ export type Prize = { upgrade: string } | { special: Special };
 export type GameEvent =
   | { kind: 'score'; node: number; side: number; val: Num }
   | { kind: 'trick'; node: number; text: string }
-  | { kind: 'critical'; node: number; tenths: number }
+  | { kind: 'critical'; node: number; nth: number; of: number }
   | { kind: 'wrong'; node: number; val: Num }
   | { kind: 'open'; cx: number; cy: number; prize: Prize };
 
@@ -83,6 +83,8 @@ export class Game {
   events: GameEvent[] = [];
   /** Seconds since the last pulse. */
   beat = 0;
+  /** A critical under way: how many pulses it fires, and how many have gone. */
+  burst: { of: number; gone: number } | null = null;
   // Worked out by solve():
   /** What each pulse adds to the total when running. */
   gain: Num = 0n;
@@ -374,14 +376,20 @@ export class Game {
   step(dt: number) {
     if (!this.running) { this.beat = 0; return; }
     this.beat += dt;
-    while (this.beat >= this.interval) { this.beat -= this.interval; this.pulse(); }
+    for (;;) {
+      const b = this.burst, wait = b ? critGap(b.gone) : this.interval; // the ⏱ rests during a critical
+      if (this.beat < wait) return;
+      this.beat -= wait;
+      if (b) { b.gone++; if (b.gone >= b.of) this.burst = null; }
+      this.pulse(b);
+    }
   }
 
-  private pulse() {
-    // A critical is a bonus for the total only. Goals, puzzles and achievements go by what the factory really makes.
-    const critical = this.gain !== 0n && this.luck() < critChance(this.up), tenths = critTenths(this.up);
-    this.earn(critical ? div(mul(this.gain, BigInt(tenths)), 10n) : this.gain);
-    if (critical) this.note('criticals');
+  /** One pulse. A critical one starts a burst of more, and those are never critical themselves. */
+  private pulse(burst: Game['burst'] = null) {
+    if (!burst && this.gain !== 0n && this.luck() < critChance(this.up)) { this.burst = burst = { of: critPulses(this.up), gone: 1 }; this.note('criticals'); }
+    else if (!burst) this.burst = null;
+    this.earn(this.gain);
     if (gt(this.gain, this.best)) this.best = this.gain;
     if (this.won < TRACK.length && gte(this.gain, this.goal)) { this.won++; this.goal = goalFor(this.won, this.best); }
     for (const n of this.nodes.values()) {
@@ -390,11 +398,11 @@ export class Game {
         if (gt(val, this.biggest)) this.biggest = val;
         this.events.push({ kind: 'score', node: n.id, side: n.ins[i], val });
       });
-      if (critical && n.type === 'exit') this.events.push({ kind: 'critical', node: n.id, tenths });
+      if (burst && n.type === 'exit') this.events.push({ kind: 'critical', node: n.id, nth: burst.gone, of: burst.of });
       if (fixed(n) || n.made === null) continue;
       if (n.trick) this.events.push({ kind: 'trick', node: n.id, text: n.trick });
     }
-    this.note('pulses');
+    if (!burst || burst.gone === 1) this.note('pulses'); // times round, so the extra ones don't count
     this.check(true);
     this.tryBoxes(); // last, because an open box changes the factory
   }
@@ -404,9 +412,12 @@ export class Game {
   /** Pulses missed while the game was closed. */
   collectAway(seconds: number): Num {
     if (!this.running) return 0n;
-    const pulses = BigInt(Math.floor(Math.max(0, Math.min(seconds, MAX_AWAY)) / this.interval));
-    // Criticals pay their average.
-    const share = BigInt(1000 + Math.round(critChance(this.up) * (critTenths(this.up) - 10) * 100)) * (this.up('away.bear') ? 2n : 1n), got = div(mul(mul(this.gain, pulses), share), 1000n);
+    // Criticals come as often as they do on average, and take their time.
+    const chance = critChance(this.up), more = critPulses(this.up) - 1;
+    let long = 0;
+    for (let i = 1; i <= more; i++) long += critGap(i);
+    const rounds = Math.max(0, Math.min(seconds, MAX_AWAY)) / (this.interval + chance * long), pulses = BigInt(Math.floor(rounds * (1 + chance * more) + 1e-9));
+    const got = mul(mul(this.gain, pulses), this.up('away.bear') ? 2n : 1n);
     this.earn(got);
     if (pulses) this.tryBoxes();
     return got;
