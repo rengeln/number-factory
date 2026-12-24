@@ -1,7 +1,7 @@
 // The buttons, menus and messages around the factory floor.
 import { ACHIEVEMENTS, Achievement, Facts, PAGES, Page } from './achievements';
 import {
-  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, primeBlock, RULES, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
+  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, RULES, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
 } from './defs';
 import { GOAL, eraOf, goalAfter } from './eras';
 import { Game, GNode, Prize } from './game';
@@ -700,7 +700,8 @@ export class UI {
     input.focus();
   }
 
-  away(text: string) { const d = this.open(el('h2', '', 'Welcome back!'), el('p', 'digits', `Your factory made ${text} ★`), this.row(['Yay!', () => d.close(), 'buy'])); }
+  away(text: string) { const d = this.open(el('h2', '', 'Welcome back!'), el('p', 'digits', `Your factory made ${text} ★`),
+    el('p', '', `It worked at ${+(100 * awayShare(this.game.up) * (this.game.up('away.bear') ? 2 : 1)).toFixed(1)}% while you were away.${this.game.canSeeUpgrade('away') ? ' Night shift 🌙 in Upgrades makes it work harder!' : ''}`), this.row(['Yay!', () => d.close(), 'buy'])); }
 
   /** A dialog that opens by itself ignores taps at first, so busy fingers don't answer it by accident. */
   private settle(d: HTMLElement) { d.style.pointerEvents = 'none'; setTimeout(() => { d.style.pointerEvents = ''; }, 500); }

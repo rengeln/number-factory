@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { BASICS, EASY, MEDIUM, E, N, NODES, NodeType, S, SPECIALS, BOX_COUNT, RULES, Rule, TRACK, UPGRADES, W, distance, featureAt, goalFor, landPrice, plantNeed, plantPower, powerOf, nextPrize, packOf, primeBlock, puzzleNumber, spot, CHEST_PRIZES, Special, THINGS, critChance, critGap, critPulses, piecePrice } from '../src/defs';
+import { BASICS, EASY, MEDIUM, E, N, NODES, NodeType, S, SPECIALS, BOX_COUNT, RULES, Rule, TRACK, UPGRADES, W, distance, featureAt, goalFor, landPrice, plantNeed, plantPower, powerOf, nextPrize, packOf, primeBlock, awayShare, winsFor, puzzleNumber, spot, CHEST_PRIZES, Special, THINGS, critChance, critGap, critPulses, piecePrice } from '../src/defs';
 import { Big, Num, add, fmt, gt, gte, isPrime, pow, tower } from '../src/num';
 import { Game } from '../src/game';
 import { fromText, toText } from '../src/save';
@@ -436,9 +436,16 @@ test('the tree is sound', () => {
     for (let l = 1; l < Math.min(u.max, 3000); l++) expect(gt(u.price(l), u.price(l - 1))).toBe(true);
   }
 });
-test('time away pays for the pulses missed', () => {
+test('time away pays 1% of the pulses missed, and Night shift brings that towards 100%', () => {
   const g = Game.fresh(); g.rotate(only(g, 'generator').id);
-  expect(g.collectAway(52)).toBe(10n);
+  expect([g.collectAway(502), g.collectAway(52)]).toEqual([1n, 0n]); // 100 pulses, then 10
+  const paid = (l: number, bear = 0) => { g.ups = { away: l, 'away.bear': bear }; return Number(g.collectAway(5000)); }; // 1000 pulses
+  expect([0, 1, 5, 10, 40].map(l => paid(l))).toEqual([10, 100, 340, 505, 802]);
+  expect([paid(0, 1), paid(10, 1)]).toEqual([20, 1010]); // the bear still doubles it
+  for (let l = 0; l < 300; l++) expect(awayShare(() => l + 1)).toBeGreaterThan(awayShare(() => l));
+  expect(awayShare(() => 1e6)).toBeLessThanOrEqual(1);
+  const sale = (won: number) => { g.ups = {}; g.won = won; return g.canSeeUpgrade('away'); };
+  expect([sale(winsFor('pulse') - 1), sale(winsFor('pulse'))]).toEqual([false, true]); // comes along with Faster ⏱
   expect(g.collectAway(-5)).toBe(0n);
 });
 test('save round trip', () => {
@@ -706,8 +713,8 @@ test('a critical fires extra pulses in a quick row', () => {
 });
 test('criticals pay the same on average while the game is closed', () => {
   const g = Game.fresh(1); g.rotate(only(g, 'generator').id);
-  g.ups = { 'generator.val': 9 }; g.solve(); expect(g.collectAway(500)).toBe(1000n);
-  g.ups = { 'generator.val': 9, 'crit.chance': 5, 'crit.bonus': 8, pulse: 10 };
+  g.ups = { 'generator.val': 9 }; g.solve(); expect(g.collectAway(500)).toBe(10n);
+  g.ups = { 'generator.val': 9, away: 1e9, 'crit.chance': 5, 'crit.bonus': 8, pulse: 10 };
   let dice = 7; g.luck = () => (dice = (dice * 48271) % 2147483647) / 2147483647;
   const away = Number(g.collectAway(20_000)), was = Number(g.total);
   for (let i = 0; i < 200_000; i++) { g.step(0.1); g.events.length = 0; }

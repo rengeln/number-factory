@@ -177,6 +177,7 @@ export const TRACK: Win[] = [
   { at: pow10(48), piece: 'expo' },
 ];
 const PLACE = new Map(TRACK.map((w, i) => [w.piece ?? w.upgrade!, i]));
+PLACE.set('away', PLACE.get('pulse')!); // comes along with Faster ⏱
 /** How many things must be won to have this piece or upgrade. Lower costs and extra ways in or out come along with their piece's levels. */
 export const winsFor = (id: string) => (PLACE.get(id) ?? (id.includes('.') ? PLACE.get(`${id.split('.')[0]}.val`) : undefined) ?? -1) + 1;
 /** What a pulse must make for the next win. Always at least half as much again as the best so far, so one big jump can't win several things in a row. The first two are fixed: past 8 there would be no way on. */
@@ -387,6 +388,7 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'land', group: 'factory', icon: '🗺️', name: 'Reduce land cost', about: l => `New land costs ${l + 2} times less`, max: Infinity, price: endless(3, 1.4) },
   { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: endless(2, 0.8) },
   { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical fires ${critPulses(id => (id === 'crit.bonus' ? l + 1 : up(id)))} ⏱ in a row`, max: 48, price: endless(3, 1) },
+  { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: l => `Your factory makes ${+(100 * awayShare(() => l + 1)).toFixed(1)}% as much while you are away`, max: Infinity, price: endless(2.5, 0.8) },
   level('generator', 2.1, 0.78, v => `Generators make ${v}`),
   { id: 'generator.way', group: 'generator', icon: '↔', name: 'More ways out', about: 'Generators push out of one more side', max: 3, price: at(4.3, 6.6, 9.6), level: l => [4, 8, 12][l] },
   cheap('generator'),
@@ -437,6 +439,8 @@ export const upgradeAbout = (u: UpgradeDef, level: number, up: Up) => (typeof u.
 /** Always a little faster, but never quite a quarter of a second. */
 export const pulseSeconds = (up: Up) => (0.25 + 4.75 / (1 + 0.4 * up('pulse'))) * (up('pulse.shoes') ? 0.9 : 1);
 /** How often a pulse is critical. The first level is 1 in 10. Levels add less and less, and never quite reach 6 in 10. */
+/** How much of its usual a factory makes while nobody is there: 1% at first, creeping up on 100%. */
+export const awayShare = (up: Up) => 0.01 + (0.99 * up('away')) / (up('away') + 10);
 export const critChance = (up: Up) => (0.6 * up('crit.chance')) / (up('crit.chance') + 5) + 0.05 * up('crit.clover');
 /** How many pulses a critical fires in a row, counting the one that started it. */
 export const critPulses = (up: Up) => 2 + up('crit.bonus') + 3 * up('crit.gloves');

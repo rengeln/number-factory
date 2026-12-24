@@ -1,7 +1,7 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
   Basic, CHUNK, COINS, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
-  BOX_COINS, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
+  BOX_COINS, awayShare, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
 import { Num, add, cmp, div, gt, gte, mul, sub } from './num';
@@ -465,7 +465,7 @@ export class Game {
 
   private earn(v: Num) { this.total = add(this.total, v); if (gt(this.total, this.peak)) this.peak = this.total; }
 
-  /** Pulses missed while the game was closed. */
+  /** Pays part of what was missed while the game was closed or hidden. */
   collectAway(seconds: number): Num {
     if (!this.running) return 0n;
     // Criticals come as often as they do on average, and take their time.
@@ -473,7 +473,7 @@ export class Game {
     let long = 0;
     for (let i = 1; i <= more; i++) long += critGap(i);
     const rounds = Math.max(0, Math.min(seconds, MAX_AWAY)) / (this.interval + chance * long), pulses = BigInt(Math.floor(rounds * (1 + chance * more) + 1e-9));
-    const got = mul(mul(this.gain, pulses), this.up('away.bear') ? 2n : 1n);
+    const got = div(mul(this.gain, pulses * BigInt(Math.round(1000 * awayShare(this.up))) * (this.up('away.bear') ? 2n : 1n)), 1000n);
     this.earn(got);
     if (pulses) this.tryBoxes();
     return got;
