@@ -235,3 +235,4 @@ i.watch { width: 1.5em; height: 1.5em; vertical-align: -0.38em; }
   #peers { gap: 9px; } .peer { width: 92px; } footer { padding-right: max(8px, env(safe-area-inset-right)); }
   #hint { left: 390px; top: 10px; transform: none; max-width: calc(100vw - 400px); animation: none !important; }
 }
+.chip { grid-auto-flow: column; justify-content: center; align-content: center; }

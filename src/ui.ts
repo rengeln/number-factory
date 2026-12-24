@@ -1,7 +1,7 @@
 // The buttons, menus and messages around the factory floor.
 import { ACHIEVEMENTS, Achievement, Facts, PAGES, Page } from './achievements';
 import {
-  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, primeBlock, RULES, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, plantPower, powerOf, upgradeAbout,
+  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, primeBlock, RULES, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
 } from './defs';
 import { GOAL, eraOf, goalAfter } from './eras';
 import { Game, GNode, Prize } from './game';
@@ -57,12 +57,14 @@ type Sheet = (typeof SHEETS)[number];
 const openSheet = () => SHEETS.find(p => !$(p).hidden);
 const turnTo = (page?: Sheet) => { for (const p of SHEETS) $(p).hidden = p !== page; };
 /** Where to look for an object. */
-const WHERE = { shop: '🛒 In the Shop', box: '🔓 In a puzzle box', chest: '🧰 In a treasure chest' };
+const WHERE = { shop: '🛒 In the Shop', box: '🔓 In a puzzle box', chest: '🧰 In a treasure chest', secret: '🤫 A secret! Try things with Entanglers' };
 /** The colour of what an object changes. */
 const tint = (u: UpgradeDef) => (u.group === 'factory' ? NODES.exit : u.group === 'power' ? NODES.plant : NODES[u.group]);
 
 /** Phones have no room for long number names. The same test as in style.css. */
 const SMALL = matchMedia('(max-width: 640px), (max-height: 480px)');
+/** "a Mirror", or "2 Entanglers" for pieces that come in pairs. */
+const some = (t: Special) => (packOf(t) > 1 ? `${packOf(t)} ${NODES[t].name}s` : `a ${NODES[t].name}`);
 const brief = (n: Num) => (SMALL.matches ? short(n) : fmt(n));
 
 type Piece = Basic | Special;
@@ -350,12 +352,12 @@ export class UI {
           if (g.up(id)) return this.nope('You have this one already!', root);
           if (g.coins < price) return this.nope(`You need ${price - g.coins} ◉ more`, root);
           sound.play('tap');
-          const d = this.open(el('h2', '', u ? `Buy the ${name}?` : `Buy a ${name}?`), el('p', 'digits', `${price} ◉`), el('p', '', `Coins you spend don't come back, but ${u ? 'it' : 'the piece'} is yours to keep.`),
+          const d = this.open(el('h2', '', u ? `Buy the ${name}?` : `Buy ${some(type)}?`), el('p', 'digits', `${price} ◉`), el('p', '', `Coins you spend don't come back, but ${u ? 'it is' : packOf(type) > 1 ? 'the pieces are' : 'the piece is'} yours to keep.`),
             this.row(['Buy it!', () => {
               d.close();
               if (!g.shop(id)) return;
               sound.play('treasure'); burst(pic, 24, 190); play(root, 'bought');
-              this.toast(u ? `${name}! In your Collection now` : `${name} is on your shelf!`);
+              this.toast(u ? `${name}! In your Collection now` : `${name}${packOf(type) > 1 ? 's are' : ' is'} on your shelf!`);
               this.tick();
             }, 'buy yes'], ['Not now', () => d.close()]));
         };
@@ -453,7 +455,7 @@ export class UI {
         if (w.piece) {
           const own = g.spare(type) + g.count(type);
           this.view.preview(w.piece, type);
-          put(w.about, `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
+          put(w.about, `${packOf(type) > 1 ? `You get ${packOf(type)}! ` : ''}${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
           put(w.have, own ? `You have ${own}` : '');
         }
         put(w.buy, done ? '✓ Yours' : `${price} ◉`); w.buy.classList.toggle('poor', !done && coins < price); w.buy.classList.toggle('mine', done);
@@ -482,7 +484,7 @@ export class UI {
       return this.toast(`This box wants ${this.wants(n)}${n.made ? `. ${exact(n.made)}? ${wrongText(n, n.made)}` : ''}`);
     }
     const d = g.plantDistance(n);
-    this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Feed it ${short(plantNeed(d, g.up))} ★ or more to get ${plantPower(d, g.up)} ⚡`);
+    this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Feed it ${short(plantNeed(d, g.up))} ★ or more to get ${g.plantGives(n)} ⚡`);
   };
 
   private buildTools() {
@@ -540,7 +542,7 @@ export class UI {
     if (!type) return;
     put($('tipName'), NODES[type].name);
     put($('tipAbout'), `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
-    put($('tipNow'), !n ? 'Tap a green square' : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
+    put($('tipNow'), !n ? 'Tap a green square' : n.sucked ? 'Caught in a black hole!' : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
     v.preview($<HTMLCanvasElement>('tipPiece'), type, n?.rot);
     tip.classList.toggle('loose', !card);
     const w = tip.offsetWidth, h = tip.offsetHeight, side = this.right(), shelf = $('shelf').getBoundingClientRect(), peers = $('peers').getBoundingClientRect();
@@ -562,6 +564,7 @@ export class UI {
   private hint(): string {
     const g = this.game;
     if (this.view.placing) return ''; // the card has its own tip
+    if (g.hole) return 'A black hole! One Entangler is feeding another. Turn, move or remove a piece on the purple path to fix it';
     if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
     if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
     if (!gte(g.peak, 4n)) return 'Every ⏱ makes numbers!';
@@ -582,7 +585,7 @@ export class UI {
     if (g.peak === 0n && !g.gain && !this.view.sel && ++this.nudge % 9 === 0) for (const n of g.nodes.values()) if (n.type === 'generator') this.view.kick(n.id, 7); // look at me!
     put($('powerText'), `${g.demand} / ${g.supply}`);
     $('power').hidden = !g.count('plant'); // nothing to say about power before the first Power Plant
-    $('power').classList.toggle('short', !g.running);
+    $('power').classList.toggle('short', g.short);
 
     for (const [type, c] of this.cards) {
       c.root.hidden = !g.isUnlocked(type);
@@ -744,7 +747,7 @@ export class UI {
     const g = this.game, u = 'upgrade' in prize ? UPGRADES.find(x => x.id === prize.upgrade)! : null, type = 'special' in prize ? prize.special : null;
     const d = type ? NODES[type] : tint(u!), chip = el('div', type ? 'chip found' : 'chip found thing', type ? labelOf(type, g.up) : u!.icon);
     chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
-    const box = this.open(el('h2', '', u ? `${u.name}!` : `You found a ${d.name}!`), chip,
+    const box = this.open(el('h2', '', u ? `${u.name}!` : `You found ${some(type!)}!`), chip,
       el('p', '', u ? upgradeAbout(u, g.up(u.id) - 1, g.up) : aboutOf(type!, g.up) + (powerOf(type!) ? `. Needs ${powerOf(type!)} ⚡` : '')),
       ...(u ? [el('p', 'keep', '🎒 It is in your Collection')] : []), this.row(['Yay!', () => box.close(), 'buy']));
     if (u) box.addEventListener('close', () => { sound.play('upgrade'); this.cheer(u); }, { once: true });

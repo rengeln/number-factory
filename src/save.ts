@@ -71,7 +71,7 @@ export function fromText(text: string): { game: Game; at: number } {
     const [x, y] = land.split(',').map(Number), d = distance(x, y), i = spot(g.seed, x, y);
     return i >= d && i < 2 * d ? !shut.includes(land) : s.v === 9 && d > 1 && i >= 2 * d && i < 2.5 * d;
   };
-  if (!boxed) for (const c of g.chunks) if (c !== '0,0' && taken(c)) g.found.push(SPECIALS[g.found.length % SPECIALS.length]);
+  if (!boxed) for (const c of g.chunks) if (c !== '0,0' && taken(c)) g.found.push(SPECIALS[g.found.length % 6]); // the six there were then
   let nth = g.opened;
   for (const n of [...g.nodes.values()]) if (n.type === 'box') { if (shut.includes(landOf(n))) g.setPuzzle(n, Number(puzzles?.[landOf(n)] ?? nth++)); else g.nodes.delete(n.id); }
   for (const u of UPGRADES) if (s.ups[u.id]) g.ups[u.id] = Math.min(u.max, Number(s.ups[u.id]));

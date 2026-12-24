@@ -1,6 +1,6 @@
 // Draws the factory floor and turns touches into moves, turns and taps.
-import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, plantPower, RULES } from './defs';
-import { Game, GNode, Prize } from './game';
+import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, RULES } from './defs';
+import { GameEvent, Game, GNode, Prize } from './game';
 import { ERAS, Painter } from './eras';
 import { Num, cmp, commas, gte, short, sub, mul } from './num';
 import { sound } from './sound';
@@ -78,7 +78,8 @@ export class View {
   private lean = 0;
   /** When each new piece of land appeared. */
   private born = new Map<string, number>();
-  private lit = new Map<number, boolean>();
+  private lit = new Map<number, number>();
+  private wasHole = false;
   /** Boxes that got their number, rattling until they burst. */
   private bursting: { p: Pt; age: number; prize: Prize }[] = [];
   private wasRunning = true;
@@ -280,13 +281,15 @@ export class View {
 
   /** What happened since last time: a pulse runs through the pieces, from the makers to the Exit. */
   takeEvents() {
-    const g = this.game, events = g.events.splice(0);
+    const g = this.game, all = g.events.splice(0), events = all.filter((e): e is Exclude<GameEvent, { kind: 'hole' }> => e.kind !== 'hole');
+    if (events.length < all.length) this.wait(1.6, () => this.hooks.opened({ upgrade: 'hole' })); // watch it first
     if (events.length) {
       const from = new Map<number, GNode[]>(), deep = new Map<number, number>();
       for (const n of g.nodes.values()) for (const f of n.feeds) if (f !== null) from.set(f, [...(from.get(f) ?? []), n]);
+      const tied = [...g.nodes.values()].filter(n => n.shares), feeders = (n: GNode) => (n.type === 'entangler' ? tied.flatMap(t => from.get(t.id) ?? []) : from.get(n.id) ?? []); // Entanglers all go at once
       const depth = (n: GNode): number => {
         let d = deep.get(n.id);
-        if (d === undefined) { deep.set(n.id, 0); d = Math.max(0, ...(from.get(n.id) ?? []).filter(x => x.made !== null).map(x => depth(x) + 1)); deep.set(n.id, d); }
+        if (d === undefined) { deep.set(n.id, 0); d = Math.max(0, ...feeders(n).filter(x => x.made !== null).map(x => depth(x) + 1)); deep.set(n.id, d); }
         return d;
       };
       const live = [...g.nodes.values()].filter(n => n.made !== null && (!g.isFixed(n.id) || n.made !== 0n));
@@ -354,9 +357,9 @@ export class View {
   private watchPower() {
     const g = this.game;
     for (const n of g.nodes.values()) if (n.type === 'plant') {
-      const on = n.power > 0, was = this.lit.get(n.id);
-      this.lit.set(n.id, on);
-      if (was === undefined || was === on) continue;
+      const was = this.lit.get(n.id), on = n.power > (was ?? 0); // more than before
+      this.lit.set(n.id, n.power);
+      if (was === undefined || was === n.power || (!on && n.power)) continue;
       sound.play(on ? 'plantOn' : 'plantOff');
       this.kick(n.id, on ? 12 : -5);
       if (!on) continue;
@@ -365,6 +368,10 @@ export class View {
       this.rings.push({ ...p, age: 0, size: 340 });
       this.puffs.push({ x: p.x, y: p.y - 48, text: `+${n.power} ⚡`, age: 0, kind: 'trick' });
       this.shake(8);
+    }
+    if (g.hole !== this.wasHole) {
+      this.wasHole = g.hole;
+      if (g.hole) { this.wasRunning = false; sound.play('hole'); this.shake(22); for (const n of g.nodes.values()) if (n.sucked && n.type === 'entangler') this.rings.push({ ...center(n.cx, n.cy), age: 0, size: 420 }); }
     }
     if (g.running !== this.wasRunning) { this.wasRunning = g.running; sound.play(g.running ? 'powerUp' : 'powerDown'); if (g.running) this.cheer(n => n.power > 0); else this.shake(10); }
   }
@@ -490,10 +497,12 @@ export class View {
 
     const all = [...g.nodes.values()].filter(n => n.id !== held?.id);
     for (const n of all) if (n.type === 'exit') this.timer(n);
+    this.bonds(all.filter(n => n.type === 'entangler'));
     for (const n of all) this.links(n, false);
     for (const n of all) this.node(n);
     for (const n of all) this.links(n, true);
     for (const n of all) if (n.type === 'box') this.plate(n);
+    if (g.hole) for (const n of all) if (n.type === 'entangler' && n.sucked && all.some(f => f.sucked && f.feeds.includes(n.id))) this.swirl(this.bodies.get(n.id)!);
     this.burst(dt);
     // Outline the square it will land on. Dropping on another piece swaps them.
     const under = aim && g.nodeAt(aim.cx, aim.cy);
@@ -565,6 +574,41 @@ export class View {
   }
   /** Is it part of a working circuit? Nothing is while the power is short. */
   private active(n: GNode, i: number) { return this.game.running && this.reaches(n, i); }
+  /** A black hole over a piece, with everything spiralling in. */
+  private swirl(p: Pt) {
+    const c = this.ctx, t = CALM ? 0 : this.clock, r = 25 + 2 * Math.sin(t * 4);
+    c.save(); c.translate(p.x, p.y); c.lineCap = 'round';
+    c.globalAlpha = 0.35; c.beginPath(); c.arc(0, 0, r + 26, 0, 7); c.fillStyle = '#1a0b2e'; c.fill(); c.globalAlpha = 1;
+    for (let i = 0; i < 3; i++) { // arms winding inwards
+      c.beginPath();
+      for (let k = 0; k <= 14; k++) { const a = (i * Math.PI * 2) / 3 - t * 3 + k * 0.17, d = r + 30 - k * 2; c.lineTo(Math.cos(a) * d, Math.sin(a) * d); }
+      c.lineWidth = 6; c.strokeStyle = [NODES.entangler.color, '#fff', GOLD][i]; c.stroke();
+    }
+    c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = '#0b0416'; c.fill(); c.lineWidth = 4; c.strokeStyle = GOLD; c.stroke();
+    for (let i = 0; i < 9; i++) { const k = (t * 0.6 + i / 9) % 1, a = i * 2.4 - t * 2 - k * 5, d = 95 - 80 * k; c.globalAlpha = Math.min(1, k * 3); this.icon('★', Math.cos(a) * d, Math.sin(a) * d, 13 * (1 - k * 0.7)); }
+    c.restore();
+  }
+  /** Two strands twisting round each other between Entanglers, wherever they are. Three or more meet in the middle. */
+  private bonds(tied: GNode[]) {
+    const at = tied.map(n => this.bodies.get(n.id)).filter(b => !!b);
+    if (at.length < 2) return;
+    const c = this.ctx, bright = tied.some(n => this.chosen(n.id)) || this.placing === 'entangler', pop = Math.max(...at.map(b => b.pop)), on = this.game.running && tied.some(n => n.useful);
+    const mid = { x: at.reduce((a, b) => a + b.x, 0) / at.length, y: at.reduce((a, b) => a + b.y, 0) / at.length };
+    c.save(); c.lineCap = c.lineJoin = 'round';
+    for (const [a, b] of at.length === 2 ? [[at[0], at[1]]] : at.map(p => [p, mid])) {
+      const long = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / (long || 1), uy = (b.y - a.y) / (long || 1), steps = Math.max(2, Math.min(160, Math.ceil(long / 7)));
+      for (const [way, color] of [[1, NODES.entangler.color], [-1, '#fff']] as const) {
+        c.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const d = (long * i) / steps, off = way * (7 + pop * 5) * Math.sin(d / 13 - (CALM ? 0 : this.clock * (on ? 5 : 1.5)));
+          c.lineTo(a.x + ux * d - uy * off, a.y + uy * d + ux * off);
+        }
+        c.globalAlpha = bright ? 0.95 : on ? 0.5 + pop * 0.45 : 0.3;
+        c.lineWidth = 7; c.strokeStyle = INK; c.stroke(); c.lineWidth = 4; c.strokeStyle = color; c.stroke();
+      }
+    }
+    c.restore();
+  }
   private chosen(id: number | null) { return this.sel?.kind === 'node' && this.sel.id === id; }
   /** The pipes between pieces, then the number tags on them. `tags` says which show, and every way in and out of the chosen piece always has one. */
   private links(n: GNode, numbers: boolean) {
@@ -578,7 +622,7 @@ export class View {
       if (!numbers) { // one long arrow, from the way out into the notch it fits
         c.save(); c.translate(x, y); c.rotate((n.outs[i] * Math.PI) / 2);
         c.beginPath(); for (const [px, py] of [[-16, -9], [9, -9], [9, -14], [12, -14], [25, 0], [12, 14], [9, 14], [9, 9], [-16, 9]]) c.lineTo(px, py);
-        c.closePath(); c.fillStyle = !live ? JOINED : b.pop > 0.3 ? GOLD : FLOW; c.fill(); c.restore();
+        c.closePath(); c.fillStyle = n.sucked && this.game.nodes.get(to!)?.sucked ? NODES.entangler.color : !live ? JOINED : b.pop > 0.3 ? GOLD : FLOW; c.fill(); c.restore();
         return;
       }
       if (!near && (this.tags === 'none' || n.made === null || (this.tags === 'some' && !this.reaches(n, i)))) return;
@@ -707,7 +751,7 @@ export class View {
 
     // Words stay upright however the machine is turned.
     if (n?.type === 'plant') { // the power it gives, over the number it wants. Grey and dull when off, gold and bright with a green sign when on
-      const away = this.game.plantDistance(n), gives = `${plantPower(away, up)}`, on = n.power > 0;
+      const away = this.game.plantDistance(n), gives = `${this.game.plantGives(n)}`, on = n.power > 0;
       c.font = `900 26px ${FONT}`;
       const w = c.measureText(gives).width;
       this.text(gives, -12, -11, 26, on ? INK : '#d5dae6');

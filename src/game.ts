@@ -1,7 +1,7 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
   Basic, CHUNK, COINS, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
-  insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, puzzleAt, puzzleNumber, pulseSeconds,
+  insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
 import { Num, add, cmp, div, gt, gte, mul, sub } from './num';
@@ -24,6 +24,12 @@ export interface GNode {
   feeds: (number | null)[];
   /** Its number gets to the Exit, a Power Plant or a puzzle box, on its own or as part of a bigger one. */
   useful: boolean;
+  /** An Entangler whose number counts towards what they all make. */
+  shares?: boolean;
+  /** On the way from one Entangler into another, which makes a black hole. */
+  sucked?: boolean;
+  /** A Power Plant fed by a Supercharger. */
+  boost?: boolean;
   /** Name of its trick, if it worked. */
   trick?: string;
   /** Power used, or for a Power Plant, power given. */
@@ -41,6 +47,7 @@ export type GameEvent =
   | { kind: 'score'; node: number; side: number; val: Num }
   | { kind: 'trick'; node: number; text: string }
   | { kind: 'critical'; node: number; nth: number; of: number }
+  | { kind: 'hole' }
   | { kind: 'wrong'; node: number; val: Num }
   | { kind: 'open'; cx: number; cy: number; prize: Prize };
 
@@ -93,6 +100,8 @@ export class Game {
   working = 0;
   demand = 0;
   running = true;
+  /** One Entangler feeds another, so everything has stopped. */
+  hole = false;
 
   /** The seed decides where Power Plants, chests and puzzle boxes are, and the puzzles. */
   constructor(public seed: number) { this.claim(0, 0); }
@@ -134,6 +143,11 @@ export class Game {
   /** How far a building is from the Exit, in land pieces. */
   plantDistance(n: GNode) { return distance(Math.floor(n.cx / CHUNK), Math.floor(n.cy / CHUNK)); }
 
+  /** Power a plant gives, or would if it got enough. However many Superchargers feed it, it only doubles once. */
+  plantGives(n: GNode) { return plantPower(this.plantDistance(n), this.up) * (n.boost ? 2 : 1); }
+  /** Not enough power. */
+  get short() { return this.demand > this.supply; }
+
   // ---- Special pieces ----
   /** Special pieces found but not on the floor. */
   spare(type: Special) { return [...this.found, ...this.bought].filter(t => t === type).length - this.count(type); }
@@ -148,14 +162,14 @@ export class Game {
     for (const a of ACHIEVEMENTS) if (!this.got.has(a.id) && (a.num ? fresh && a.num(n as bigint, digits) : doneBy(a, facts))) this.got.add(a.id);
   }
   /** Coins for a special piece or an object. */
-  shopPrice(id: string) { return isSpecial(id as NodeType) ? COINS[id as Special] * (1 + this.bought.filter(t => t === id).length) : THINGS.find(u => u.id === id)!.coins!; }
+  shopPrice(id: string) { return isSpecial(id as NodeType) ? COINS[id as Special] * (1 + this.bought.filter(t => t === id).length / packOf(id as Special)) : THINGS.find(u => u.id === id)!.coins!; }
   /** Every special piece can be bought again and again, but objects from the Shop only once. */
   canShop(id: string) { return this.coins >= this.shopPrice(id) && !this.up(id); }
   /** Coins never come back. */
   shop(id: string): boolean {
     if (!this.canShop(id)) return false;
     this.spent += this.shopPrice(id);
-    if (isSpecial(id as NodeType)) this.bought.push(id as Special);
+    if (isSpecial(id as NodeType)) this.bought.push(...Array<Special>(packOf(id as Special)).fill(id as Special));
     else { this.ups[id] = 1; this.solve(); }
     this.check();
     return true;
@@ -287,7 +301,7 @@ export class Game {
     const id = nextPrize(from, this.seed, this.up, this.found);
     if (!isSpecial(id as NodeType)) { this.ups[id] = this.up(id) + 1; return { upgrade: id }; }
     const special = id as Special;
-    this.found.push(special);
+    this.found.push(...Array<Special>(packOf(special)).fill(special));
     return { special };
   }
 
@@ -320,7 +334,7 @@ export class Game {
       n.got = n.ins.map(() => null);
       n.feeds = n.outs.map(() => null);
       if (n.recipe) n.want = puzzleNumber(n.recipe, this.up);
-      n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0;
+      n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0; n.shares = n.sucked = n.boost = false;
     }
     // A way out feeds the piece it faces, if that piece has a way in on the touching side.
     const source = new Map<string, GNode>();
@@ -343,6 +357,7 @@ export class Game {
         return s.made;
       });
       if (fixed(n)) { n.made = n.got.reduce<Num>((a, v) => add(a, v ?? 0n), 0n); return; }
+      if (n.type === 'entangler') return; // worked out already, all together
       // Bought ways in are optional: enough numbers is enough, whichever sides they use.
       const here = n.got.filter((v): v is Num => v !== null);
       if (here.length < NODES[n.type].ins.length) return;
@@ -350,6 +365,20 @@ export class Game {
       n.made = r.val;
       n.trick = r.trick;
     };
+    // Every Entangler makes the same number, from what goes into all of them, so they come first. If one feeds another, by
+    // any route, the answer would have to include itself: that is a black hole, and nothing comes out.
+    const tied = [...this.nodes.values()].filter(n => n.type === 'entangler'), after = new Set<GNode>(), next = [...tied];
+    for (let n = next.pop(); n; n = next.pop()) for (const f of n.feeds) { const to = f === null ? undefined : this.nodes.get(f)!; if (to && !after.has(to)) { after.add(to); next.push(to); } }
+    const back = tied.filter(n => after.has(n));
+    this.hole = back.length > 0;
+    for (let n = back.pop(); n; n = back.pop()) {
+      if (n.sucked || !(after.has(n) || n.type === 'entangler')) continue;
+      n.sucked = true;
+      n.ins.forEach((_, port) => { const s = source.get(`${n!.id}.${port}`); if (s) back.push(s); });
+    }
+    if (!this.hole) for (const n of tied) { visit(n); n.shares = n.got[0] !== null; }
+    const shared = tied.filter(n => n.shares);
+    if (shared.length) { const { val } = NODES.entangler.make(shared.map(n => n.got[0]!), this.up); for (const n of tied) n.made = val; }
     this.gain = 0n;
     this.supply = this.working = 0;
     this.demand = 0;
@@ -358,18 +387,21 @@ export class Game {
       if (n.type === 'exit') this.gain = n.made!;
       else if (n.type === 'plant') {
         const d = this.plantDistance(n);
-        n.power = gte(n.made!, plantNeed(d, this.up)) ? plantPower(d, this.up) : 0;
+        n.boost = n.got.some((v, port) => !!v && source.get(`${n.id}.${port}`)!.type === 'charger');
+        n.power = gte(n.made!, plantNeed(d, this.up)) ? this.plantGives(n) : 0;
         this.supply += n.power;
         if (n.power) this.working++;
       } else this.demand += n.power = powerOf(n.type); // needed even while waiting for numbers
     }
     // Back from each building to everything that helps feed it. A piece still waiting for a number passes nothing on.
     const ahead = [...this.nodes.values()].filter(fixed);
-    for (let n = ahead.pop(); n; n = ahead.pop()) n.ins.forEach((_, port) => {
-      const s = source.get(`${n!.id}.${port}`);
-      if (s && s.made !== null && !s.useful) { s.useful = true; ahead.push(s); }
-    });
-    this.running = this.demand <= this.supply;
+    const use = (s: GNode) => { if (!s.useful) { s.useful = true; ahead.push(s); } };
+    for (let n = ahead.pop(); n; n = ahead.pop()) {
+      if (n.type === 'entangler') shared.forEach(use);
+      n.ins.forEach((_, port) => { const s = source.get(`${n!.id}.${port}`); if (s && s.made !== null) use(s); });
+    }
+    this.running = !this.hole && !this.short;
+    if (this.hole && !this.up('hole')) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is a keepsake
   }
 
   // ---- Running ----

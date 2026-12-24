@@ -2,7 +2,7 @@
 import { Num, add, cmp, concat, div, gt, gte, isBig, isPrime, isSquare, mirror, mul, num, pow, pow10, short, tower } from './num';
 
 export type Basic = 'generator' | 'inc' | 'adder' | 'stacker' | 'round' | 'splitter' | 'multiplier' | 'expander' | 'expo';
-export type Special = 'prime' | 'concat' | 'mirror' | 'copier' | 'seven' | 'square';
+export type Special = 'prime' | 'concat' | 'mirror' | 'copier' | 'seven' | 'square' | 'entangler' | 'charger';
 /** The Exit, Power Plants and puzzle boxes are part of the land. */
 export type NodeType = Basic | Special | 'exit' | 'plant' | 'box';
 /** How many times an upgrade has been bought. */
@@ -112,6 +112,15 @@ export const NODES: Record<NodeType, NodeDef> = {
   seven: {
     name: 'Lucky Seven', color: '#c98a00', dark: '#855a00', ins: [], outs: [E, S, W, N], label: up => `${sevens(up)}`, about: up => `Makes ${sevens(up)} on every side`, make: (_, up) => flat(sevens(up)),
   },
+  entangler: { // straight on. What it makes is worked out from every Entangler at once: see solve()
+    name: 'Entangler', color: '#a746c9', dark: '#6b2585', ins: [W], outs: [E], label: up => (up('entangler.times') ? 'LINK ×' : 'LINK +'),
+    about: up => `Entanglers ${up('entangler.times') ? 'multiply' : 'add'} all their numbers together, however far apart. Every one makes the answer`,
+    make: (got, up) => flat(up('entangler.times') ? got.reduce(mul, 1n as Num) : sum(got)),
+  },
+  charger: { // straight on. The doubling is in solve()
+    name: 'Supercharger', color: '#2f5fe0', dark: '#1a3a99', ins: [W], outs: [E], label: '⚡ ×2',
+    about: 'Cuts a number in half. Feed it straight into a Power Plant and the plant gives 2 times the ⚡', make: ([x]) => flat(div(x, 2n)),
+  },
 
   plant: { name: 'Power Plant', color: '#6b7488', dark: '#474f61', ins: [E, S, W, N], outs: [], label: '⚡', about: '', make: () => flat(0n) },
   box: { name: 'Puzzle box', color: '#7d4bb3', dark: '#4d2a75', ins: [E, S, W, N], outs: [], label: '', about: '', make: () => flat(0n) },
@@ -135,7 +144,10 @@ export const labelOf = (t: NodeType, up: Up) => { const l = NODES[t].label; retu
 export const aboutOf = (t: NodeType, up: Up) => { const a = NODES[t].about; return typeof a === 'string' ? a : a(up); };
 
 export const BASICS: Basic[] = ['generator', 'inc', 'adder', 'stacker', 'splitter', 'round', 'multiplier', 'expander', 'expo'];
-export const SPECIALS: Special[] = ['prime', 'concat', 'mirror', 'copier', 'seven', 'square'];
+export const SPECIALS: Special[] = ['prime', 'concat', 'mirror', 'copier', 'seven', 'square', 'entangler', 'charger'];
+/** Special pieces that come more than one at a time, from a chest or the Shop. */
+const PACKS: Partial<Record<Special, number>> = { entangler: 2 };
+export const packOf = (t: Special) => PACKS[t] ?? 1;
 export const isBasic = (t: NodeType): t is Basic => (BASICS as string[]).includes(t);
 export const isSpecial = (t: NodeType): t is Special => (SPECIALS as string[]).includes(t);
 
@@ -286,7 +298,7 @@ export function featureAt(seed: number, x: number, y: number): Feature {
 
 // ---- Shop ----
 /** Coins for the first of each special piece. Every one bought adds that much again to the next. */
-export const COINS: Record<Special, number> = { seven: 4, copier: 6, square: 8, prime: 8, concat: 10, mirror: 5 };
+export const COINS: Record<Special, number> = { seven: 4, copier: 6, square: 8, prime: 8, concat: 10, mirror: 5, entangler: 8, charger: 12 };
 
 // ---- Puzzle boxes ----
 /** Boxes that take any number of the right kind. */
@@ -328,17 +340,17 @@ export function primeBlock(up: Up, rounds = true): number {
 const BOX_PRIZES = [['plants.power', 'adder.twins', 'multiplier.way'], ['plants.power', 'expander.way', 'multiplier.ten']];
 /** What each treasure chest holds, in the order they are opened, wherever they are. Pieces that help with small numbers come first. */
 export const CHEST_PRIZES = [
-  'seven', 'mirror', 'copier', 'square', 'adder.way', 'prime', 'seven.more', 'splitter.cheap', 'concat', 'mirror.best', 'adder.cheap', 'plants.need',
+  'seven', 'entangler', 'mirror', 'copier', 'square', 'adder.way', 'prime', 'charger', 'seven.more', 'concat', 'splitter.cheap', 'mirror.best', 'entangler.times', 'adder.cheap', 'plants.need',
   'multiplier.cheap', 'copier.twice', 'expander.cheap', 'splitter.twice', 'plants.need', 'copier', 'expander.cube', 'concat.best', 'plants.need', 'expo.ten', 'expo.twice',
 ];
 /** After that, more special pieces, over and over. No more Lucky Sevens: by then 7 is nothing. */
-const MORE: Special[] = ['square', 'concat', 'prime', 'copier', 'mirror'];
+const MORE: Special[] = ['square', 'concat', 'prime', 'entangler', 'charger', 'copier', 'mirror'];
 /** What the next box or chest gives: an upgrade's id or a special piece. `found` is the special pieces chests have given so far. */
 export function nextPrize(from: 'box' | 'chest', seed: number, up: Up, found: Special[]): string {
-  const have: Record<string, number> = {};
+  const have: Record<string, number> = {}, given = (t: Special) => Math.ceil(found.filter(x => x === t).length / packOf(t));
   const list = from === 'chest' ? CHEST_PRIZES : BOX_PRIZES.flatMap((part, i) => shuffle(part, random(seed * 13 + i * 7907 + 3)));
-  for (const id of list) { have[id] ??= isSpecial(id as NodeType) ? found.filter(t => t === id).length : up(id); if (have[id]-- <= 0) return id; }
-  return MORE[found.length % MORE.length];
+  for (const id of list) { have[id] ??= isSpecial(id as NodeType) ? given(id as Special) : up(id); if (have[id]-- <= 0) return id; }
+  return MORE[SPECIALS.reduce((n, t) => n + given(t), 0) % MORE.length];
 }
 
 // ---- Upgrades ----
@@ -352,6 +364,8 @@ export interface UpgradeDef {
   boxed?: boolean;
   /** Its price in the Shop. Only things that are never in a chest or box have one. */
   coins?: number;
+  /** Not in any chest, box or the Shop: something has to happen on the floor. */
+  secret?: boolean;
 }
 const at = (...zeros: number[]) => (l: number) => nice(zeros[l]);
 /** Endless: the number on the piece. Everything else about the piece waits for its level. */
@@ -361,7 +375,7 @@ const cheap = (t: (typeof LEVELED)[number]): UpgradeDef =>
   ({ id: `${t}.cheap`, group: t, icon: '🏷️', name: 'Reduce cost', about: l => `${NODES[t].name}${t === 'round' ? ' pieces' : 's'} cost ${l + 2} times less`, max: Infinity, price: endless(3.4, 0.7), level: l => l + 3 });
 const free = () => 0n;
 /** Something for the Collection. It changes one kind of piece, all Power Plants or the whole factory. */
-const thing = (id: string, group: Group, icon: string, name: string, about: string, more: { max?: number; coins?: number } = {}): UpgradeDef =>
+const thing = (id: string, group: Group, icon: string, name: string, about: string, more: { max?: number; coins?: number; secret?: boolean } = {}): UpgradeDef =>
   ({ id, group, icon, name, about, max: 1, price: free, boxed: true, ...more });
 
 export const UPGRADES: UpgradeDef[] = [
@@ -400,7 +414,10 @@ export const UPGRADES: UpgradeDef[] = [
   thing('mirror.best', 'mirror', '🪞', 'Magic mirror', 'Mirrors only turn a number around if that makes it bigger'),
   thing('copier.twice', 'copier', '📸', 'Magic camera', 'Copiers make their number 2 times bigger'),
   thing('concat.best', 'concat', '🍯', 'Sticky honey', 'Concatenators put the two numbers in whichever order makes more'),
+  thing('entangler.times', 'entangler', '🪢', 'Magic knot', 'Entanglers multiply all their numbers together instead of adding them'),
   thing('plants.need', 'power', '🍱', 'Lunch box', 'Power Plants need 10 times less', { max: 3 }),
+  // Only by making one. It is a trophy, and does nothing else
+  thing('hole', 'entangler', '🕳️', 'Black hole', 'You made this by feeding an Entangler into an Entangler. It swallows every number until you fix it!', { secret: true }),
   // The Shop
   thing('away.bear', 'factory', '🧸', 'Sleepy bear', 'Your factory makes 2 times as much while you are away', { coins: 6 }),
   thing('crit.clover', 'factory', '🍀', 'Four-leaf clover', '5% more chance of a critical each ⏱', { coins: 8 }),
@@ -412,7 +429,7 @@ export const UPGRADES: UpgradeDef[] = [
 ];
 /** Upgrades bought with ★ on the Upgrades page, and objects for the Collection. */
 export const FOR_SALE = UPGRADES.filter(u => !u.boxed), THINGS = UPGRADES.filter(u => u.boxed);
-export const placeOf = (u: UpgradeDef): 'shop' | 'box' | 'chest' => (u.coins ? 'shop' : BOX_PRIZES.flat().includes(u.id) ? 'box' : 'chest');
+export const placeOf = (u: UpgradeDef): 'shop' | 'box' | 'chest' | 'secret' => (u.secret ? 'secret' : u.coins ? 'shop' : BOX_PRIZES.flat().includes(u.id) ? 'box' : 'chest');
 export const upgradeAbout = (u: UpgradeDef, level: number, up: Up) => (typeof u.about === 'string' ? u.about : u.about(Math.min(level, u.max - 1), up));
 /** Always a little faster, but never quite a quarter of a second. */
 export const pulseSeconds = (up: Up) => (0.25 + 4.75 / (1 + 0.4 * up('pulse'))) * (up('pulse.shoes') ? 0.9 : 1);

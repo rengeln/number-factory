@@ -2,7 +2,7 @@
 import { Band, LAPS, TRACKS, hertz, lapSeconds, note, record } from './music';
 
 const KEY = 'number-factory.sound';
-export type Effect = 'critical' | 'tap' | 'pick' | 'place' | 'turn' | 'swap' | 'remove' | 'no' | 'upgrade' | 'land' | 'knock' | 'hit' | 'treasure' | 'trick' | 'bank'
+export type Effect = 'hole' | 'critical' | 'tap' | 'pick' | 'place' | 'turn' | 'swap' | 'remove' | 'no' | 'upgrade' | 'land' | 'knock' | 'hit' | 'treasure' | 'trick' | 'bank'
   | 'plantOn' | 'plantOff' | 'powerUp' | 'powerDown' | 'milestone' | 'era' | 'win';
 const BUZZ: Partial<Record<Effect, number | number[]>> = { place: 12, turn: 8, swap: 12, remove: 15, knock: 20, treasure: [20, 40, 60], land: 25, powerDown: 80, milestone: [30, 40, 30], win: [60, 50, 60, 50, 200] };
 
@@ -133,6 +133,7 @@ class Sound {
       case 'plantOn': b.tone({ t, f: 70, to: 420, long: 0.35, loud: 0.13, type: 'sawtooth', fade: 0.25, dull: 1400 }); run([5, 8, 12], 0.09, 0.17, 0.06, 'box', 0.25); break;
       case 'plantOff': b.tone({ t, f: 300, to: 70, long: 0.25, loud: 0.09, type: 'sawtooth', fade: 0.2, dull: 900 }); break;
       case 'powerDown': b.tone({ t, f: 330, to: 38, long: 0.8, loud: 0.17, type: 'sawtooth', fade: 0.4, dull: 900 }); break;
+      case 'hole': b.tone({ t, f: 520, to: 28, long: 1.3, loud: 0.2, type: 'sawtooth', fade: 0.6, dull: 1100 }); b.noise({ t, rise: 0.9, loud: 0.1, fade: 0.6, kind: 'bandpass', f: 4000, to: 120, wet: true }); b.drum(t + 0.95, 0.5); break;
       case 'powerUp': b.tone({ t, f: 55, to: 440, long: 0.5, loud: 0.13, type: 'sawtooth', fade: 0.25, dull: 1500 }); run([1, 5, 8], 0.08, 0.17, 0.06, 'box', 0.4); break;
       case 'milestone': run([1, 3, 5, 8], 0.11, 0.26, 0.1, 'brass'); b.crash(t + 0.33, 0.08); break;
       case 'era': b.noise({ t, rise: 1.4, loud: 0.13, fade: 0.25, kind: 'bandpass', f: 300, to: 7000, wet: true }); b.tone({ t, f: 80, to: 640, long: 1.4, rise: 1, loud: 0.09, type: 'sawtooth', fade: 0.2, dull: 1500 }); b.drum(t + 1.5, 0.5); b.crash(t + 1.5, 0.13); break;
