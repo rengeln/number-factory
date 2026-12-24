@@ -6,6 +6,7 @@ import {
 import { GOAL, eraOf, goalAfter } from './eras';
 import { Game, GNode, Prize } from './game';
 import { cmp, Num, commas, digits, fmt, gte, isBig, milestone, short, sub } from './num';
+import { Log, PLAYTEST_EMAIL, mailLink } from './log';
 import { fromText, toText } from './save';
 import { sound } from './sound';
 import { CALM, Tags, View, exact, wrongText } from './view';
@@ -106,7 +107,7 @@ export class UI {
   private shown: Num;
   private nudge = 0;
 
-  constructor(private game: Game, private replace: (g: Game | null) => void) {
+  constructor(private game: Game, private log: Log, private replace: (g: Game | null) => void) {
     this.lastMilestone = milestone(game.best);
     this.era = eraOf(game.best);
     this.known = game.won;
@@ -776,14 +777,30 @@ export class UI {
       this.row(this.toggle('music'), this.toggle('effects')),
       el('h3', '', 'For grown-ups: save code'), box,
       this.row(
-        ['Copy code', () => { box.select(); navigator.clipboard?.writeText(box.value).then(() => this.toast('Copied'), () => document.execCommand('copy')) ?? document.execCommand('copy'); }],
+        ['Copy code', () => this.copy(box)],
         ['Load code', () => {
           let g: Game;
           try { g = fromText(decodeURIComponent(atob(box.value.trim()))).game; } catch { return void d.append(el('p', '', 'That code did not work. Nothing was changed.')); }
           this.confirm('Replace this factory with the one in the code?', () => this.replace(g));
         }],
         ['Start over', () => this.confirm('Erase this factory and start again?', () => this.replace(null)), 'del'],
-      ));
+      ),
+      el('h3', '', 'For grown-ups: playtesting'), this.row(['✉️ Send playtest log', () => this.sendLog()]));
+  }
+  private copy(box: HTMLTextAreaElement) {
+    box.select();
+    navigator.clipboard?.writeText(box.value).then(() => this.toast('Copied'), () => document.execCommand('copy')) ?? document.execCommand('copy');
+  }
+  /** Nothing leaves the device unless a grown-up presses send in their own mail app. */
+  private sendLog() {
+    const box = el('textarea'), text = this.log.text(this.game), { url, whole } = mailLink(text);
+    box.value = text; box.readOnly = true; box.setAttribute('aria-label', 'Playtest log');
+    const d = this.open(el('h2', '', 'Send a playtest log'),
+      el('p', '', 'For grown-ups. This helps make the game better. It opens an email for you to check and send.'),
+      el('p', '', 'The log says how long things took and what was built. It leaves out the factory name, but the email will show your address. This is all of it:'), box,
+      ...(PLAYTEST_EMAIL ? [] : [el('p', '', 'Send it to whoever shared the game with you.')]),
+      ...(whole ? [] : [el('p', '', 'This log is too long to fill in for you. The button copies it, so you can paste it into the email.')]),
+      this.row(['✉️ Open email', () => { if (!whole) this.copy(box); location.href = url; }, 'buy'], ['Copy log', () => this.copy(box)], ['Close', () => d.close()]));
   }
   private confirm(q: string, yes: () => void) {
     const d = this.open(el('h2', '', q), this.row(['No, keep it', () => d.close(), 'buy'], ['Yes', yes, 'del']));
