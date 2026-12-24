@@ -116,9 +116,10 @@ export class View {
     }
     x0 -= 0.75; y0 -= 0.75; x1 += 0.75; y1 += 0.75;
     const size = CHUNK * CELL;
-    const side = this.w > 640 ? 150 : 0; // the big buttons stand on the right
-    const z = this.clampZoom(Math.min((this.w - 40 - side) / ((x1 - x0) * size), (this.h - 200) / ((y1 - y0) * size), 1.5));
-    const goal = { x: ((x0 + x1) / 2) * size + side / 2 / z, y: ((y0 + y1) / 2) * size, z };
+    // Keep clear of what is around the edge. The big buttons stand on the right, or on a phone in a row under the floor. On its side, a phone has the score on the left.
+    const [left, right, top, low] = this.w <= 640 ? [0, 0, 105, 160] : this.h <= 480 ? [370, 110, 10, 95] : [0, 150, 100, 100];
+    const z = this.clampZoom(Math.min((this.w - 40 - left - right) / ((x1 - x0) * size), (this.h - top - low) / ((y1 - y0) * size), 1.5));
+    const goal = { x: ((x0 + x1) / 2) * size + (right - left) / 2 / z, y: ((y0 + y1) / 2) * size + (low - top) / 2 / z, z };
     if (now || CALM) this.cam = goal; else this.goal = goal;
   }
   private clampZoom = (z: number) => Math.max(0.25, Math.min(2.5, z));

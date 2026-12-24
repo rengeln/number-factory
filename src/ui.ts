@@ -61,6 +61,10 @@ const WHERE = { shop: '🛒 In the Shop', box: '🔓 In a puzzle box', chest: '�
 /** The colour of what an object changes. */
 const tint = (u: UpgradeDef) => (u.group === 'factory' ? NODES.exit : u.group === 'power' ? NODES.plant : NODES[u.group]);
 
+/** Phones have no room for long number names. The same test as in style.css. */
+const SMALL = matchMedia('(max-width: 640px), (max-height: 480px)');
+const brief = (n: Num) => (SMALL.matches ? short(n) : fmt(n));
+
 type Piece = Basic | Special;
 /** Says which piece it is for, since many pieces have a "Reduce cost". An object's own name is enough. */
 const fullName = (u: UpgradeDef) => (!u.boxed && isBasic(u.group as Basic) && !u.name.includes(NODES[u.group as Basic].name) ? `${NODES[u.group as Basic].name}: ${u.name}` : u.name);
@@ -155,14 +159,16 @@ export class UI {
         this.shown = part === 0n ? (gap > -3n && gap < 3n ? now : was + (gap > 0n ? 1n : -1n)) : was + part;
       }
     }
-    put($('total'), `★${fmt(this.shown)}`);
+    const total = fmt(this.shown);
+    put($('total'), `★${total.length > 9 ? brief(this.shown) : total}`);
     this.follow();
   }
   /** What each pulse makes, as big and lively as the total. */
   private score() {
     const g = this.game, now = g.running ? g.gain : 0n, change = cmp(now, this.lastGain);
-    put($('gain'), g.running ? `+${fmt(now)} ★` : 'Stopped!');
-    $('rate').classList.toggle('off', !g.running);
+    put($('gain'), g.running ? `+${brief(now)} ★` : 'Stopped!');
+    $('next').classList.toggle('long', $('goal').textContent!.length > 12);
+    $('rate').classList.toggle('off', !g.running); $('rate').classList.toggle('long', brief(now).length > 3);
     if (change) play($('rate'), change > 0 ? 'up1' : 'down1');
     this.lastGain = now;
     const { next } = goalAfter(g), prize = $('prize');
@@ -170,7 +176,7 @@ export class UI {
     prize.className = d ? 'chip' : '';
     if (d) { prize.style.setProperty('--c', d.color); prize.style.setProperty('--d', d.dark); }
     put(prize, d ? labelOf(next!.piece!, g.up) : sale ? '🔧' : !next ? '🏆' : cmp(next.at, GOAL) === 0 ? '🏆' : '🌈');
-    put($('goal'), !next ? 'Googolplex champion!' : `${d ? 'New piece' : sale ? 'New upgrade' : cmp(next.at, GOAL) === 0 ? 'Beat the game' : 'New colors'} at ${fmt(next.at)} ★/⏱`);
+    put($('goal'), !next ? 'Googolplex champion!' : `${SMALL.matches ? '' : d ? 'New piece ' : sale ? 'New upgrade ' : cmp(next.at, GOAL) === 0 ? 'Beat the game ' : 'New colors '}at ${brief(next.at)} ★/⏱`);
   }
   /** A flying star landed on the total. */
   bank() { play($('total'), 'bump'); }
