@@ -1,11 +1,11 @@
 // The buttons, menus and messages around the factory floor.
 import { ACHIEVEMENTS, Achievement, Facts, PAGES, Page } from './achievements';
 import {
-  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, RULES, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
+  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, RULES, winIds, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
 } from './defs';
 import { GOAL, eraOf, goalAfter } from './eras';
 import { Game, GNode, Prize } from './game';
-import { cmp, Num, commas, digits, fmt, gte, isBig, milestone, short, sub } from './num';
+import { add, cmp, Num, commas, digits, fmt, gte, isBig, milestone, short, sub } from './num';
 import { Log, PLAYTEST_EMAIL, mailLink } from './log';
 import { fromText, toText } from './save';
 import { sound } from './sound';
@@ -14,9 +14,9 @@ import { CALM, Tags, View, exact, wrongText } from './view';
 /** Which numbers show between pieces, remembered on this device. */
 const TAG_KEY = 'number-factory.tags';
 const TAGS: Record<Tags, { next: Tags; word: string; says: string }> = {
-  some: { next: 'all', word: 'Working', says: 'Showing numbers that get somewhere' },
+  some: { next: 'all', word: 'Used', says: 'Showing only the numbers that get used' },
   all: { next: 'none', word: 'All', says: 'Showing every number' },
-  none: { next: 'some', word: 'Off', says: 'Numbers are hidden. Tap a piece to see its own' },
+  none: { next: 'some', word: 'None', says: 'Numbers are hidden. Tap a piece to see its own' },
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -36,6 +36,8 @@ function put(e: HTMLElement, t: string) {
     return i;
   }));
 }
+/** How long to leave a message up, in milliseconds: long enough for somebody who is still learning to read. */
+const readFor = (text: string) => Math.max(3000, Math.min(8000, 1000 + 450 * text.split(' ').length));
 /** Restart a one-off CSS animation. */
 function play(e: Element, cls: string) { e.classList.remove(cls); void (e as HTMLElement).offsetWidth; e.classList.add(cls); }
 /** Stars burst out of something on the page. */
@@ -69,7 +71,7 @@ const some = (t: Special) => (packOf(t) > 1 ? `${packOf(t)} ${NODES[t].name}s` :
 const brief = (n: Num) => (SMALL.matches ? short(n) : fmt(n));
 
 type Piece = Basic | Special;
-/** Says which piece it is for, since many pieces have a "Reduce cost". An object's own name is enough. */
+/** Says which piece it is for, since many pieces have a "Level up". An object's own name is enough. */
 const fullName = (u: UpgradeDef) => (!u.boxed && isBasic(u.group as Basic) && !u.name.includes(NODES[u.group as Basic].name) ? `${NODES[u.group as Basic].name}: ${u.name}` : u.name);
 
 export class UI {
@@ -129,7 +131,7 @@ export class UI {
     $('awardBtn').onclick = () => this.openPage('awards');
     $('shopBtn').onclick = () => this.openPage('shop');
     $('thingsBtn').onclick = () => this.openPage('things');
-    $('tagBtn').onclick = () => { this.setTags(TAGS[this.view.tags].next); this.toast(TAGS[this.view.tags].says); };
+    $('tagBtn').onclick = () => { this.setTags(TAGS[this.view.tags].next); this.toast(TAGS[this.view.tags].says + (this.view.tags !== 'none' && this.view.far ? '. Zoom in to see them' : '')); };
     $('menuBtn').onclick = () => this.menu();
     $('total').onclick = () => this.digits();
     $('soundBtn').onclick = () => { const on = !(sound.music || sound.effects); sound.set('music', on); sound.set('effects', on); this.speaker(); };
@@ -187,11 +189,11 @@ export class UI {
   /** A flying star landed on the total. */
   bank() { play($('total'), 'bump'); }
 
-  toast = (text: string, party = false) => {
+  toast = (text: string, party = false, time = party ? 5000 : readFor(text)) => {
     const t = el('div', party ? 'toast party' : 'toast', text);
     if (!party) $('toasts').querySelectorAll('.toast:not(.party)').forEach(x => x.remove());
     $('toasts').append(t);
-    setTimeout(() => t.remove(), party ? 3500 : 1800);
+    setTimeout(() => t.remove(), time);
   };
 
   place = (type: Piece, cx: number, cy: number) => {
@@ -263,7 +265,7 @@ export class UI {
     for (const group of (['factory', ...BASICS] as Group[]).filter(x => FOR_SALE.some(u => u.group === x))) {
       const box = el('section', 'group'), d = isBasic(group as Basic) ? NODES[group as Basic] : null;
       const head = el('h3', '', d ? d.name : 'Whole factory'), grid = el('div', 'grid');
-      box.style.setProperty('--c', d ? d.color : '#33405c');
+      box.style.setProperty('--c', d ? d.color : '#33405c'); if (d) box.style.setProperty('--d', d.dark);
       box.append(head, grid);
       for (const u of FOR_SALE.filter(x => x.group === group)) {
         const root = el('div', 'up'), ico = el('div', 'ico', u.icon), buy = el('button', 'get'), mid = el('div'), name = el('b'), about = el('span'), cost = el('div', 'cost'), wish = el('button', 'wish');
@@ -294,7 +296,7 @@ export class UI {
 
   private buy(u: UpgradeDef): boolean {
     if (!this.game.buyUpgrade(u.id)) return false;
-    this.toast(`${fullName(u)}!`);
+    this.toast(`${fullName(u)}!`, false, 1500); // the button says it too, and the next price is underneath
     sound.play('upgrade');
     this.cheer(u);
     this.tick();
@@ -322,7 +324,7 @@ export class UI {
   private coinCount = el('div', 'purse');
   private buildAwards() {
     const page = $('awards');
-    page.replaceChildren(this.top('awards', '🏆 Achievements', this.medalCount));
+    page.replaceChildren(this.top('awards', '🏆 Awards', this.medalCount));
     for (const [id, p] of Object.entries(PAGES) as [Page, (typeof PAGES)[Page]][]) {
       const box = el('section', 'group'), head = el('h3', '', p.name), grid = el('div', 'grid');
       box.style.setProperty('--c', p.color);
@@ -340,7 +342,7 @@ export class UI {
   }
   private buildShop() {
     const page = $('shop');
-    page.replaceChildren(this.top('shop', '🛒 Shop', this.coinCount), el('p', 'more', 'Achievements, treasure chests and puzzle boxes give you coins to spend here!'));
+    page.replaceChildren(this.top('shop', '🛒 Shop', this.coinCount), el('p', 'more', 'Awards, treasure chests and puzzle boxes give you coins to spend here!'));
     const list = (name: string, color: string, ids: string[]) => {
       const box = el('section', 'group'), grid = el('div', 'grid');
       box.style.setProperty('--c', color);
@@ -426,7 +428,7 @@ export class UI {
     icon.style.setProperty('--c', '#f2a516'); icon.style.setProperty('--d', '#b87706');
     const list = el('div', 'medals'); for (const a of pile.slice(0, 5)) list.append(el('p', '', `${a.icon} ${a.name}`));
     if (pile.length > 5) list.append(el('p', '', `and ${pile.length - 5} more!`));
-    const box = this.open(el('h2', '', one ? `${one.name}!` : `${pile.length} achievements!`), icon, one ? el('p', '', one.about) : list, el('p', 'keep', `+${coins} ◉ for the Shop`),
+    const box = this.open(el('h2', '', one ? `${one.name}${one.name.endsWith('!') ? '' : '!'}` : `${pile.length} awards!`), icon, one ? el('p', '', one.about) : list, el('p', 'keep', `+${coins} ◉ for the Shop`),
       this.row(['Yay!', () => box.close(), 'buy'], ['Show me!', () => { box.close(); this.openPage('awards'); }]));
     this.settle(box);
     sound.play('trick'); burst(icon, 22, 190);
@@ -493,15 +495,16 @@ export class UI {
     if (n.type === 'exit') return this.toast(aboutOf('exit', g.up));
     if (n.type === 'box') {
       const stuck = n.rule === 'prime' ? primeBlock(g.up, g.isUnlocked('round')) : 0;
-      if (stuck) return this.toast(`Everything you make is in the ${stuck} times table! Level up a Generator or Incrementer`);
+      if (stuck) return this.toast(`Every number you make is in the ${stuck} times table, so it can't be prime! Level up a Generator or Incrementer`);
       return this.toast(`This box wants ${this.wants(n)}${n.made ? `. ${exact(n.made)}? ${wrongText(n, n.made)}` : ''}`);
     }
     const d = g.plantDistance(n);
-    this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Feed it ${short(plantNeed(d, g.up))} ★ or more to get ${g.plantGives(n)} ⚡`);
+    this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Send it a number, ${fmt(plantNeed(d, g.up))} or bigger, to get ${g.plantGives(n)} ⚡`);
   };
 
   private buildTools() {
     const chosen = () => { const s = this.view.sel; return s?.kind === 'node' ? this.game.nodes.get(s.id) : undefined; };
+    $('clearBtn').onclick = () => this.clear();
     $('turnBtn').onclick = () => { const n = chosen(); if (n && this.game.rotate(n.id)) { sound.play('turn'); this.view.kick(n.id, 3); this.tick(); } };
     $('delBtn').onclick = () => {
       const n = chosen();
@@ -539,12 +542,12 @@ export class UI {
     const land = s.kind === 'land';
     $('landBtn').hidden = !land; $('turnBtn').hidden = $('delBtn').hidden = land;
     if (land) { const price = g.chunkPrice(s.x, s.y); put($('landCost'), `${short(price)} ★`); $('landBtn').classList.toggle('poor', !gte(g.total, price)); }
-    const side = this.right(), w = tools.offsetWidth, h = tools.offsetHeight, roof = document.querySelector('header .score')!.getBoundingClientRect().bottom + 6, floor = $('shelf').getBoundingClientRect().top - 8;
+    const side = this.right(), w = tools.offsetWidth, h = tools.offsetHeight, panel = document.querySelector('header .score')!.getBoundingClientRect(), floor = $('shelf').getBoundingClientRect().top - 8;
     // Under a piece, or over it if there is no room. Low on land, so what is on it still shows.
     let y = land ? at.y + at.half * 0.56 - h / 2 : at.y + at.half + 10;
     if (!land && y + h > floor) y = at.y - at.half - 10 - h;
     const x = Math.max(8, Math.min(side - w - 8, at.x - w / 2));
-    y = Math.min(floor - h, Math.max(x < 340 ? roof : 8, y));
+    y = Math.min(floor - h, Math.max(x < panel.right + 6 && x + w > panel.left - 6 ? panel.bottom + 6 : 8, y));
     tools.style.transform = `translate(${x}px, ${y}px)`;
   }
 
@@ -567,23 +570,30 @@ export class UI {
       return;
     }
     // The first corner that hides neither the piece nor its buttons, starting just above the shelf.
-    const at = v.spot(v.sel)!, tools = $('tools').getBoundingClientRect(), panel = document.querySelector('header .score')!.getBoundingClientRect(), y = low - h - 12, top = innerWidth > 640 ? 12 : document.querySelector('header')!.getBoundingClientRect().bottom + 8;
+    const at = v.spot(v.sel)!, tools = $('tools').getBoundingClientRect(), panel = document.querySelector('header .score')!.getBoundingClientRect(), y = low - h - 12, middle = panel.left > 100; // on a big screen the score is in the middle, and there is room on its left
+    const top = innerWidth > 640 && (!middle || panel.left > w + 16) ? 12 : document.querySelector('header')!.getBoundingClientRect().bottom + 8;
     const box = { l: Math.min(at.x - at.half, tools.left) - 6, r: Math.max(at.x + at.half, tools.right) + 6, t: Math.min(at.y - at.half, tools.top) - 6, b: Math.max(at.y + at.half, tools.bottom) + 6 };
-    const spots: [number, number][] = [[fit((side - w) / 2), y], [fit(0), y], [fit(side), y], [fit(panel.right + 10), top]];
+    const spots: [number, number][] = [[fit((side - w) / 2), y], [fit(0), y], [fit(side), y], [fit(middle ? 0 : panel.right + 10), top]];
     const [x, y2] = spots.find(([x, y]) => x > box.r || x + w < box.l || y > box.b || y + h < box.t) ?? [fit(at.x - w / 2), Math.max(8, box.t - h)]; // or else right above the piece
     tip.style.left = `${x}px`; tip.style.top = `${y2}px`;
   }
 
+  /** How to get more power: the easiest Power Plant that isn't working yet. */
+  private feedMe(): string {
+    const g = this.game, off = [...g.nodes.values()].filter(n => n.type === 'plant' && !n.power).map(n => g.plantDistance(n));
+    return off.length ? `Send ${fmt(plantNeed(Math.min(...off), g.up))} or more to a Power Plant to switch it on!` : 'Buy land with a big ⚡ to get a Power Plant!';
+  }
   private hint(): string {
     const g = this.game;
     if (this.view.placing) return ''; // the card has its own tip
     if (g.hole) return 'A black hole! One Entangler is feeding another. Turn, move or remove a piece on the purple path to fix it';
     if (g.loop) return 'Going round and round! These numbers would never stop. Turn, move or remove a piece on the red path to fix it';
-    if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. Feed a Power Plant!`;
+    if (!g.running) return `Not enough power! Your pieces need ${g.demand} ⚡ but you have ${g.supply} ⚡. ${this.feedMe()}`;
     if (g.peak === 0n && !g.gain) return this.view.sel?.kind === 'node' ? 'Tap the blue button to turn the orange arrow to the ★' : 'Tap the yellow Generator';
     if (!g.isUnlocked('inc')) return gte(g.peak, 3n) ? `Put more Generators around the ★ to make ${fmt(g.goal)}!` : 'Every ⏱ makes numbers!';
     if (!g.isUnlocked('round')) return g.count('inc') ? `Make ${fmt(g.goal)} ★/⏱ to win something new!` : 'Try an Incrementer! Numbers turn the corner inside it';
     if (!g.isUnlocked('stacker')) return g.chunks.size === 1 ? 'Round Up goes straight on, so it needs more room. Tap some land next door to buy it!' : `Make ${fmt(g.goal)} ★/⏱ to win something new!`;
+    if (!g.working) return `Stackers need ⚡. ${this.feedMe()}`; // the first lesson about power
     const box = g.opened ? null : [...g.nodes.values()].find(n => n.type === 'box');
     if (box) return `The puzzle box wants ${this.wants(box)}`;
     return '';
@@ -598,7 +608,7 @@ export class UI {
     this.score();
     if (g.peak === 0n && !g.gain && !this.view.sel && ++this.nudge % 9 === 0) for (const n of g.nodes.values()) if (n.type === 'generator') this.view.kick(n.id, 7); // look at me!
     put($('powerText'), `${g.demand} / ${g.supply}`);
-    $('power').hidden = !g.count('plant'); // nothing to say about power before the first Power Plant
+    $('power').hidden = !g.isUnlocked('stacker') && !g.count('plant'); // nothing to say about power before something needs it
     $('power').classList.toggle('short', g.short);
 
     for (const [type, c] of this.cards) {
@@ -622,7 +632,7 @@ export class UI {
       put(r.name, main ? `Level ${lv + 1} ➜ ${lv + 1 + levels}` : u.max === Infinity ? (lv ? `${u.name} · level ${lv}` : u.name) : u.max > 1 ? `${u.name} ${lv}/${u.max}` : u.name);
       const stop = g.blocked(u);
       put(r.about, `${upgradeAbout(u, Math.max(0, lv + levels - 1), g.up)}`);
-      put(r.cost, done ? '✓' : open ? `${short(cost)} ★` : stop && stop !== 'box' ? `🔒 Level ${stop.level}` : '');
+      put(r.cost, done ? '✓' : open ? `${fmt(cost)} ★` : stop && stop !== 'box' ? `🔒 Level ${stop.level}` : '');
       if (main) put(r.ico, labelOf(u.group as Basic, g.up));
       r.root.className = `up${main ? ' main' : ''}${done ? ' done' : can ? ' can' : open ? '' : ' locked'}${wished ? ' wished' : ''}`;
       r.wish.hidden = done || (can && !wished);
@@ -638,13 +648,14 @@ export class UI {
     $('hint').hidden = !h; put($('hint'), h);
 
     this.tip();
+    $('clearBtn').classList.toggle('away', !g.pieces.length || !!this.view.sel || !!this.view.placing || !!this.view.carrying); // out of the way of a chosen piece, and of what is said about it
     document.documentElement.style.setProperty('--under', `${document.querySelector('header')!.getBoundingClientRect().bottom}px`); // clear of the panel, however tall it is
     for (const u of FOR_SALE) if (u.after && !this.seen.has(u.id) && g.onSale(u)) { this.seen.add(u.id); this.fresh.push(u); }
     while (this.known < g.won) this.won.push(TRACK[this.known++]);
     // Wait until nobody is in the middle of something.
     if (!this.view.busy && !$<HTMLDialogElement>('dialog').open && !openSheet() && performance.now() > this.quiet) {
       const wish = [...g.wish].find(id => g.canBuy(id) && !this.asked.has(id));
-      if (this.won.length) { const w = this.won.shift()!; if (w.piece) this.prize(w.piece); else this.sale(UPGRADES.find(u => u.id === w.upgrade)!); }
+      if (this.won.length) { const w = this.won.shift()!; if (w.piece) this.prize(w.piece); else this.sale(...winIds(w).map(id => UPGRADES.find(u => u.id === id)!)); }
       else if (this.prizes.length) this.reveal(this.prizes.shift()!);
       else if (this.fresh.length) this.sale(this.fresh.shift()!);
       else if (wish) this.offer(UPGRADES.find(u => u.id === wish)!);
@@ -720,16 +731,17 @@ export class UI {
     icon.style.setProperty('--c', d.color); icon.style.setProperty('--d', d.dark);
     this.asked.add(u.id);
     const box = this.open(el('h2', '', '❤️ Your wish is ready!'), icon, el('p', 'digits', fullName(u)), el('p', '', upgradeAbout(u, g.up(u.id) + levels - 1, g.up)),
-      this.row([`Buy it! ${short(cost)} ★`, () => { burst(icon, 22, 190); box.close(); this.buy(u); }, 'buy yes'], ['Not yet', () => box.close()]));
+      this.row([`Buy it! ${fmt(cost)} ★`, () => { burst(icon, 22, 190); box.close(); this.buy(u); }, 'buy yes'], ['Not yet', () => box.close()]));
     this.settle(box);
     sound.play('milestone'); burst(icon, 16, 170);
   }
 
-  /** A new upgrade goes on sale. */
-  private sale(u: UpgradeDef) {
+  /** A new upgrade goes on sale, or a few that come together. */
+  private sale(...all: UpgradeDef[]) {
+    const u = all[0], names = all.map(x => `${NODES[x.group as Basic]?.name}s`).join(' and ');
     const g = this.game, icon = el('div', 'chip found', u.icon), d = isBasic(u.group as Basic) ? NODES[u.group as Basic] : NODES.exit;
     icon.style.setProperty('--c', d.color); icon.style.setProperty('--d', d.dark);
-    const box = this.open(el('h2', '', hasLevel(u.group) ? `You can level up ${NODES[u.group].name}${u.group === 'round' ? '' : 's'}!` : `New upgrade: ${fullName(u)}!`), icon, el('p', '', upgradeAbout(u, g.up(u.id), g.up)), el('p', 'digits', `${short(u.price(g.up(u.id)))} ★`),
+    const box = this.open(el('h2', '', hasLevel(u.group) ? `You can level up ${names}!` : `New upgrade: ${fullName(u)}!`), icon, ...all.flatMap(x => [el('p', '', upgradeAbout(x, g.up(x.id), g.up)), el('p', 'digits', `${fmt(x.price(g.up(x.id)))} ★`)]),
       this.row(['Show me!', () => { box.close(); this.openTree(); this.ups.get(u.id)!.root.scrollIntoView({ block: 'center' }); }, 'buy yes'], ['Later', () => box.close()]));
     this.settle(box);
     sound.play('treasure'); this.view.party(); burst(icon, 26, 210);
@@ -798,15 +810,15 @@ export class UI {
     const d = this.open(el('h2', '', 'Menu'),
       this.row(['Keep playing', () => d.close(), 'buy'], ['Find my factory', () => { this.view.fit(); d.close(); }], ['Change name', () => this.askName(() => {})]),
       this.row(this.toggle('music'), this.toggle('effects')),
-      el('h3', '', 'For grown-ups: save code'), box,
+      el('h3', '', 'For grown-ups: save code'), el('p', '', 'Copy this code to keep your factory safe. To bring one back, paste its code here, then press Load code.'), box,
       this.row(
         ['Copy code', () => this.copy(box)],
         ['Load code', () => {
           let g: Game;
           try { g = fromText(decodeURIComponent(atob(box.value.trim()))).game; } catch { return void d.append(el('p', '', 'That code did not work. Nothing was changed.')); }
-          this.confirm('Replace this factory with the one in the code?', () => this.replace(g));
+          this.confirm("Replace this factory with the one in the code? You can't undo this.", () => this.replace(g));
         }],
-        ['Start over', () => this.confirm('Erase this factory and start again?', () => this.replace(null)), 'del'],
+        ['Start over', () => this.confirm("Erase this factory and start again? You can't undo this.", () => this.replace(null)), 'del'],
       ),
       el('h3', '', 'For grown-ups: playtesting'), this.row(['✉️ Send playtest log', () => this.sendLog()]));
   }
@@ -824,6 +836,16 @@ export class UI {
       ...(PLAYTEST_EMAIL ? [] : [el('p', '', 'Send it to whoever shared the game with you.')]),
       ...(whole ? [] : [el('p', '', 'This log is too long to fill in for you. The button copies it, so you can paste it into the email.')]),
       this.row(['✉️ Open email', () => { if (!whole) this.copy(box); location.href = url; }, 'buy'], ['Copy log', () => this.copy(box)], ['Close', () => d.close()]));
+  }
+  private clear() {
+    const all = this.game.pieces, back = all.reduce((sum, n) => add(sum, n.spent), 0n as Num);
+    this.confirm(`Take ${all.length === 1 ? 'your piece' : `all ${all.length} pieces`} off the floor?${back ? ` You get ${fmt(back)} ★ back.` : ''}`, () => {
+      $<HTMLDialogElement>('dialog').close();
+      this.view.cancel(); this.view.select(null);
+      all.slice(0, 40).forEach((n, i) => this.view.poof(n, !i)); // one sound, and not too many sparks for a slow tablet
+      this.game.clear(); this.tick();
+      this.toast(back ? `All clear! You got ${fmt(back)} ★ back` : 'All clear!');
+    });
   }
   private confirm(q: string, yes: () => void) {
     const d = this.open(el('h2', '', q), this.row(['No, keep it', () => d.close(), 'buy'], ['Yes', yes, 'del']));

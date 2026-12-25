@@ -31,8 +31,8 @@ export function play(seed: number, think: number, ideas: number) {
     const used = new Set<string>();
     while (steps.length < max && open(cx, cy) && !used.has(`${cx},${cy}`)) {
       const pick = rnd(10), grow = g.isUnlocked('expander') && budget >= powerOf('expander') && rnd(10) < 7; steps.push({ cx, cy, dir, grow }); used.add(`${cx},${cy}`);
-      const on = g.isUnlocked('round'), back = !g.isUnlocked('stacker') ? (on && pick < 5 ? 0 : 3) : pick < 5 ? 1 : pick < 8 || !on ? 3 : 0; // came from: right for a left turn, and so on
-      if (back === 1 && grow) budget -= powerOf('expander');
+      const on = g.isUnlocked('round'), back = !g.isUnlocked('stacker') || budget < 1 ? (on && pick < 5 ? 0 : 3) : pick < 5 ? 1 : pick < 8 || !on ? 3 : 0; // came from: right for a left turn, and so on
+      if (back === 1) budget -= powerOf(grow ? 'expander' : 'stacker');
       dir = (dir + back) % 4; // the direction the number was heading before this square
       cx -= STEP[dir][0]; cy -= STEP[dir][1];
     }
@@ -43,7 +43,7 @@ export function play(seed: number, think: number, ideas: number) {
     const squares = steps.map((s, i) => {
       const heading = i ? steps[i - 1].dir : s.dir, turn = (s.dir - heading + 4) % 4;
       const type: Basic = !i ? 'generator' : turn === 1 ? 'inc' : turn === 3 ? (s.grow ? 'expander' : 'stacker') : 'round';
-      if (type === 'inc') val = add(val, value('inc', g.up)); else if (type === 'stacker') val = mul(val, value('stacker', g.up));
+      if (type === 'inc') val = add(val, value('inc', g.up)); else if (type === 'stacker') { val = mul(val, value('stacker', g.up)); power += powerOf(type); }
       else if (type === 'round') val = NODES.round.make([val], g.up).val; else if (type === 'expander') { val = NODES.expander.make([val], g.up).val; power += powerOf(type); }
       owned.set(type, (owned.get(type) ?? 0) + 1);
       return { type, cx: s.cx, cy: s.cy, rot: heading };
@@ -92,18 +92,35 @@ export function play(seed: number, think: number, ideas: number) {
       }
       continue;
     }
+    // Stronger pieces can feed a Power Plant with less power than it took before.
+    const fed = [...g.nodes.values()].filter(n => n.type === 'plant' && n.power && mine.get(n.id)?.some(i => g.nodes.get(i)?.power));
+    if (fed.length && !rnd(3)) {
+      const plant = fed[rnd(fed.length)], old = mine.get(plant.id)!.map(i => g.nodes.get(i)!), used = old.reduce((a, n) => a + n.power, 0), refund = old.reduce((a, n) => add(a, n.spent), 0n as Num);
+      let pick: Path | null = null;
+      for (let i = 0; i < ideas; i++) { const p = sketch(plant, (x, y) => g.isFree(x, y) || old.some(n => n.cx === x && n.cy === y), 22, used - 1); if (p && p.power < (pick?.power ?? used) && gte(p.val, plantNeed(g.plantDistance(plant), g.up)) && gte(add(g.total, refund), p.cost)) pick = p; }
+      if (pick) { clear(plant.id); lay(plant.id, pick); }
+    }
     // Then a better path for one side at a time, until there are Expanders.
     if (!g.isUnlocked('expander')) {
+      // A Power Plant that can be fed makes room for more Stackers. The Exit lends its pieces if it has to.
+      const near = [...g.nodes.values()].filter(n => n.type === 'plant' && !n.power).sort((a, b) => g.plantDistance(a) - g.plantDistance(b))[0];
+      if (near && g.isUnlocked('stacker')) {
+        const lent = (mine.get(exit.id) ?? []).map(i => g.nodes.get(i)!), refund = lent.reduce((a, n) => add(a, n.spent), 0n as Num), power = g.supply - g.demand + lent.reduce((a, n) => a + n.power, 0), gives = plantPower(g.plantDistance(near), g.up);
+        let pick: Path | null = null;
+        for (let i = 0; i < ideas; i++) { const p = sketch(near, (x, y) => g.isFree(x, y) || lent.some(n => n.cx === x && n.cy === y), 12, Math.min(power, gives - 1)); if (p && gte(p.val, plantNeed(g.plantDistance(near), g.up)) && gte(add(g.total, refund), p.cost) && (!pick || p.power < pick.power)) pick = p; }
+        if (pick) { if (pick.squares.some(s => !g.isFree(s.cx, s.cy)) || gt(pick.cost, g.total) || pick.power > g.supply - g.demand) clear(exit.id); lay(near.id, pick); continue; }
+      }
+      if (!g.gain && g.isFree(exit.cx - 1, exit.cy)) { const n = g.build('generator', exit.cx - 1, exit.cy, 0); if (n) mine.set(exit.id, [...(mine.get(exit.id) ?? []), n.id]); }
       if (saving && rnd(4)) continue;
-      const side = rnd(4), all = (mine.get(exit.id) ?? []).map(i => g.nodes.get(i)!), arm: GNode[] = [];
-      for (let at = g.nodeAt(exit.cx - STEP[side][0], exit.cy - STEP[side][1]); at && all.includes(at) && !arm.includes(at) && (arm.length ? at.feeds.includes(arm[arm.length - 1].id) : at.feeds.includes(exit.id));) {
+      const side = rnd(4), all = (mine.get(exit.id) ?? []).map(i => g.nodes.get(i)!), whole = !rnd(4), arm: GNode[] = whole ? [...all] : []; // now and then: would one long line beat everything there is?
+      if (!whole) for (let at = g.nodeAt(exit.cx - STEP[side][0], exit.cy - STEP[side][1]); at && all.includes(at) && !arm.includes(at) && (arm.length ? at.feeds.includes(arm[arm.length - 1].id) : at.feeds.includes(exit.id));) {
         arm.push(at);
         const last: GNode = at; at = all.find(n => n.feeds.includes(last.id));
       }
-      const now = arm[0]?.made ?? 0n, back = arm.reduce((a, n) => add(a, n.spent), 0n as Num);
+      const now = whole ? g.gain : arm[0]?.made ?? 0n, back = arm.reduce((a, n) => add(a, n.spent), 0n as Num);
       let top: Path | null = null;
       for (let i = 0; i < ideas; i++) {
-        const p = sketch(exit, (x, y) => g.isFree(x, y) || arm.some(n => n.cx === x && n.cy === y), 12, 0, side);
+        const p = sketch(exit, (x, y) => g.isFree(x, y) || arm.some(n => n.cx === x && n.cy === y), 12, g.supply - g.demand + arm.reduce((a, n) => a + n.power, 0), side);
         if (p && gte(add(g.total, back), p.cost) && gt(p.val, top?.val ?? now)) top = p;
       }
       if (top) {

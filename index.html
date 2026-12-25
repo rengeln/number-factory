@@ -27,14 +27,14 @@
   <div id="hint" hidden></div>
   <div id="tip" hidden><canvas id="tipPiece" aria-hidden="true"></canvas><div><b id="tipName"></b><span id="tipAbout"></span><em id="tipNow"></em></div></div>
   <div id="toasts" aria-live="polite"></div>
-  <footer><nav id="shelf"></nav><div id="peers">
+  <footer><button id="clearBtn" class="away"><i aria-hidden="true">🧹</i><span>Clear</span></button><nav id="shelf"></nav><div id="peers">
     <button id="shopBtn" class="peer" hidden><i aria-hidden="true">🛒</i><span>Shop</span><b id="coinText" class="count"></b></button>
-    <button id="awardBtn" class="peer" hidden><i aria-hidden="true">🏆</i><span><span class="wide">Achievements</span><span class="slim">Awards</span></span><b id="awardCount" class="count" hidden></b></button>
+    <button id="awardBtn" class="peer" hidden><i aria-hidden="true">🏆</i><span>Awards</span><b id="awardCount" class="count" hidden></b></button>
     <button id="thingsBtn" class="peer" hidden><i aria-hidden="true">🎒</i><span>Collection</span><b id="thingsCount" class="count" hidden></b></button>
     <button id="treeBtn" class="peer" hidden><i aria-hidden="true">🔧</i><span>Upgrades</span><b id="treeCount" class="count" hidden></b></button>
   </div></footer>
   <section id="tree" aria-label="Upgrades" hidden></section>
-  <section id="awards" class="page" aria-label="Achievements" hidden></section>
+  <section id="awards" class="page" aria-label="Awards" hidden></section>
   <section id="shop" class="page" aria-label="Shop" hidden></section>
   <section id="things" class="page" aria-label="Collection" hidden></section>
   <dialog id="dialog"></dialog>

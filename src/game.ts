@@ -237,6 +237,17 @@ export class Game {
     return true;
   }
 
+  /** Every piece that can be taken away. */
+  get pieces() { return [...this.nodes.values()].filter(n => !fixed(n)); }
+  /** Take every piece off the floor, for everything that was paid for them. */
+  clear(): Num {
+    const all = this.pieces, back = all.reduce((sum, n) => add(sum, n.spent), 0n as Num);
+    for (const n of all) this.nodes.delete(n.id);
+    this.total = add(this.total, back);
+    this.solve();
+    return back;
+  }
+
   // ---- Upgrades and land ----
   /** What stops the next one being bought, however rich you are: a level to reach, or a box to open. */
   blocked(u: UpgradeDef, bought = this.up(u.id)): { level: number } | 'box' | null {

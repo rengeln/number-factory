@@ -119,8 +119,8 @@ export class View {
     }
     x0 -= 0.75; y0 -= 0.75; x1 += 0.75; y1 += 0.75;
     const size = CHUNK * CELL;
-    // Keep clear of what is around the edge. The big buttons stand on the right, or on a phone in a row under the floor. On its side, a phone has the score on the left.
-    const [left, right, top, low] = this.w <= 640 ? [0, 0, 105, 160] : this.h <= 480 ? [370, 110, 10, 95] : [0, 150, 100, 100];
+    // Keep clear of what is around the edge. The big buttons stand on the right, or on a phone in a row under the floor. On its side, a phone has the score on the left. A big screen has it in the top middle.
+    const [left, right, top, low] = this.w <= 640 ? [0, 0, 105, 160] : this.h <= 480 ? [370, 110, 10, 95] : [0, 150, this.w >= 900 ? 205 : 100, 100];
     const z = this.clampZoom(Math.min((this.w - 40 - left - right) / ((x1 - x0) * size), (this.h - top - low) / ((y1 - y0) * size), 1.5));
     const goal = { x: ((x0 + x1) / 2) * size + (right - left) / 2 / z, y: ((y0 + y1) / 2) * size + (low - top) / 2 / z, z };
     if (now || CALM) this.cam = goal; else this.goal = goal;
@@ -248,10 +248,10 @@ export class View {
     if (cost) this.puffs.push({ x: p.x, y: p.y - 40, text: `-${this.label(cost)} ★`, age: 0, kind: 'cost' });
   }
   /** A piece goes away in a puff of its own colour. */
-  poof(n: GNode) {
+  poof(n: GNode, loud = true) {
     const p = center(n.cx, n.cy);
     this.spray(p, 20, 'square', [NODES[n.type].color, NODES[n.type].dark, '#fff'], { speed: 300, fall: 500, up: 80, life: 0.7, size: 13 });
-    sound.play('remove');
+    if (loud) sound.play('remove');
   }
   /** Every piece of a kind hops and sparkles, after an upgrade. */
   cheer(match: (n: GNode) => boolean) {
@@ -393,15 +393,15 @@ export class View {
     if (outline) { c.lineWidth = Math.max(2, size * 0.17); c.strokeStyle = INK; c.stroke(); }
     c.fillStyle = fill; c.fill();
   }
-  /** Words, with ★ and ⚡ drawn as icons. Shrinks to fit `max`. */
-  private text(s: string, x: number, y: number, size: number, color: string, max?: number) {
+  /** Words, with ★ and ⚡ drawn as icons. Shrinks to fit `max`. `rim` is a dark edge, for white words on a bright piece. */
+  private text(s: string, x: number, y: number, size: number, color: string, max?: number, rim = 0) {
     const c = this.ctx, bits = s.split(/\s*([★⚡])\s*/).filter(Boolean), isIcon = (b: string) => b === '★' || b === '⚡';
     const width = () => bits.reduce((w, b) => w + (isIcon(b) ? size * 1.4 : c.measureText(b).width), 0);
     c.font = `900 ${size}px ${FONT}`;
     let w = width();
     if (max && w > max) { size *= max / w; c.font = `900 ${size}px ${FONT}`; w = width(); }
     c.fillStyle = color; c.textBaseline = 'middle';
-    if (bits.length < 2 && !isIcon(s)) { c.textAlign = 'center'; c.fillText(s, x, y); return; }
+    if (bits.length < 2 && !isIcon(s)) { c.textAlign = 'center'; if (rim) { c.lineWidth = rim; c.lineJoin = 'round'; c.strokeStyle = INK; c.strokeText(s, x, y); } c.fillText(s, x, y); return; }
     c.textAlign = 'left';
     let at = x - w / 2;
     for (const b of bits) {
@@ -609,6 +609,10 @@ export class View {
     }
     c.restore();
   }
+  /** Numbers between pieces grow as the view zooms out, so they can still be read. */
+  private get tagSize() { return Math.max(1, 11 / (17 * this.cam.z)); }
+  /** Too far out for them to fit. Only the chosen piece keeps its numbers. */
+  get far() { return this.tagSize > 1.5; }
   private chosen(id: number | null) { return this.sel?.kind === 'node' && this.sel.id === id; }
   /** The pipes between pieces, then the number tags on them. `tags` says which show, and every way in and out of the chosen piece always has one. */
   private links(n: GNode, numbers: boolean) {
@@ -625,10 +629,10 @@ export class View {
         c.closePath(); c.fillStyle = n.stuck && this.game.nodes.get(to!)?.stuck ? (this.game.hole ? NODES.entangler.color : NODES.inc.color) : !live ? JOINED : b.pop > 0.3 ? GOLD : FLOW; c.fill(); c.restore();
         return;
       }
-      if (!near && (this.tags === 'none' || n.made === null || (this.tags === 'some' && !this.reaches(n, i)))) return;
+      if (!near && (this.far || this.tags === 'none' || n.made === null || (this.tags === 'some' && !this.reaches(n, i)))) return;
       const v = n.made, out = to === null ? 20 : 0; // clear of the point when nothing is there
       const s = v === null ? '?' : this.label(v);
-      const big = (near ? 1.15 : 1) + 0.4 * Math.sin(b.pop * Math.PI), slide = out + 9 * Math.sin(b.pop * Math.PI);
+      const big = ((near ? 1.15 : 1) + 0.4 * Math.sin(b.pop * Math.PI)) * this.tagSize, slide = out + 9 * Math.sin(b.pop * Math.PI);
       c.font = `900 17px ${FONT}`;
       const w = Math.min(66, Math.max(28, c.measureText(s).width + 12)) * big, h = 26 * big, qx = x + dx * slide, qy = y + dy * slide;
       this.box(qx - w / 2, qy - h / 2, w, h, 9);
@@ -757,16 +761,16 @@ export class View {
       this.text(gives, -12, -11, 26, on ? INK : '#d5dae6');
       this.icon('⚡', 1 + w / 2, -12, 25, true, on ? '#fff' : '#aab2c4');
       this.box(-31, 4, 62, 24, 8); c.fillStyle = on ? '#1f8f5f' : '#fff'; c.fill(); c.lineWidth = 3; c.strokeStyle = INK; c.stroke();
-      this.text(`${short(plantNeed(away, up))} ★`, 0, 17, 16, on ? '#fff' : INK, 52);
+      this.text(`${short(plantNeed(away, up))}+`, 0, 17, 17, on ? '#fff' : INK, 52);
     } else if (type === 'plant') this.icon('⚡', 0, -2, 38);
     else if (type === 'box') { this.padlock(0, n ? -14 : -3, n ? 21 : 42); }
     else if (type === 'exit') this.icon('★', 0, -3, 46);
-    else if (labelOf(type, up).includes(' ')) labelOf(type, up).split(' ').forEach((line, i) => this.text(line, 0, i ? 13 : -14, i ? 22 : 20, '#fff', SIZE - 20)); // over and under any notch
-    else this.text(labelOf(type, up), 0, -2, type === 'expander' || type === 'expo' ? 34 : 28, '#fff', SIZE - 42);
+    else if (labelOf(type, up).includes(' ')) labelOf(type, up).split(' ').forEach((line, i) => this.text(line, 0, i ? 13 : -14, i ? 22 : 20, '#fff', SIZE - 20, 5)); // over and under any notch
+    else this.text(labelOf(type, up), 0, -2, type === 'expander' || type === 'expo' ? 34 : 28, '#fff', SIZE - 42, 6);
     d.names?.forEach((name, i) => { // the order matters, so name the ways in
       const s = d.ins[i];
       const [dx, dy] = STEP[(((s + Math.round(angle)) % 4) + 4) % 4];
-      this.text(name, dx * (h - 3), dy * (h - 3) + 1, 12, INK);
+      this.text(name, dx * (h - 3), dy * (h - 3) + 1, 15, INK);
     });
     const idle = n ? this.bodies.get(n.id)?.idle ?? 0 : 0;
     if (idle > 0.01) { // slightly faded, because its number goes nowhere

@@ -1,5 +1,5 @@
 // The pieces, the upgrade tree, the land, and every tunable number in the game.
-import { Num, add, cmp, concat, div, gt, gte, isBig, isPrime, isSquare, mirror, mul, num, pow, pow10, short, tower } from './num';
+import { Num, add, cmp, concat, div, fmt, gt, gte, isBig, isPrime, isSquare, mirror, mul, num, pow, pow10, short, tower } from './num';
 
 export type Basic = 'generator' | 'inc' | 'adder' | 'stacker' | 'round' | 'splitter' | 'multiplier' | 'expander' | 'expo';
 export type Special = 'prime' | 'concat' | 'mirror' | 'copier' | 'seven' | 'square' | 'entangler' | 'charger';
@@ -40,18 +40,23 @@ export const LEVELED = ['generator', 'inc', 'stacker', 'round'] as const;
 /** The number on a Generator, Incrementer, Stacker or Round Up, after upgrades. Round Up goes 5, 10, 20, 50, 100, 200, 500 and so on. */
 export const value = (t: (typeof LEVELED)[number], up: Up): Num => {
   const l = up(`${t}.val`);
-  return t === 'round' ? mul([5n, 10n, 20n][l % 3], pow10(Math.floor(l / 3))) : BigInt((t === 'stacker' ? 2 : 1) + l);
+  if (t === 'round') return mul([5n, 10n, 20n][l % 3], pow10(Math.floor(l / 3)));
+  if (t === 'generator') return pow(2n, BigInt(l)); // doubles, so a level is worth as much as another Stacker in every line
+  return BigInt(t === 'stacker' ? 2 + l : 1 + (l * (l + 1)) / 2); // Incrementers go up by 1, then 2, then 3: adding 1 every time would soon mean nothing
 };
 /** Up to the next multiple. One that is there already stays put, just like at school. */
 const roundUp = (x: Num, to: Num): Num => (gt(to, x) ? to : isBig(x) || isBig(to) ? x : num(((x + to - 1n) / to) * to));
+
+/** ": 7 makes 10, 10 stays 10", while the numbers are small enough to help. */
+const roundExample = (to: Num) => (isBig(to) || to > 1000n ? '' : `: ${fmt((to * 3n) / 2n)} makes ${fmt(to * 2n)}, ${fmt(to * 2n)} stays ${fmt(to * 2n)}`);
 
 const most = (a: Num, b: Num) => (gt(b, a) ? b : a);
 const primeTimes = (up: Up) => (up('prime.more') ? 100n : 10n), squareTimes = (up: Up) => (up('square.more') ? 100n : 25n), sevens = (up: Up) => (up('seven.more') ? 77n : 7n);
 
 export const NODES: Record<NodeType, NodeDef> = {
   generator: {
-    name: 'Generator', color: '#f2a516', dark: '#b87706', ins: [], outs: [E], label: up => `${value('generator', up)}`,
-    about: up => `Makes ${value('generator', up)}`, make: (_, up) => flat(value('generator', up)),
+    name: 'Generator', color: '#f2a516', dark: '#b87706', ins: [], outs: [E], label: up => short(value('generator', up)),
+    about: up => `Makes ${fmt(value('generator', up))}`, make: (_, up) => flat(value('generator', up)),
   },
   inc: { // turns right
     name: 'Incrementer', color: '#e5533d', dark: '#a83222', ins: [W], outs: [S], label: up => `+${value('inc', up)}`,
@@ -68,7 +73,7 @@ export const NODES: Record<NodeType, NodeDef> = {
   },
   round: { // straight on
     name: 'Round Up', color: '#12969a', dark: '#0a6064', ins: [W], outs: [E], label: up => `↑${short(value('round', up))}`,
-    about: up => `Rounds up to the next ${short(value('round', up))}`, make: ([x], up) => flat(roundUp(x, value('round', up))),
+    about: up => `Rounds up to the ${fmt(value('round', up))} times table${roundExample(value('round', up))}`, make: ([x], up) => flat(roundUp(x, value('round', up))),
   },
   splitter: { // a T, the other way round
     name: 'Splitter', color: '#8a9a1c', dark: '#59640e', ins: [W], outs: [N, S], label: 'X|X',
@@ -80,12 +85,12 @@ export const NODES: Record<NodeType, NodeDef> = {
   },
   expander: { // turns left
     name: 'Expander', color: '#1f8fc4', dark: '#0f5f86', ins: [W], outs: [N], label: up => (up('expander.cube') ? 'X³' : 'X²'),
-    about: up => (up('expander.cube') ? 'Multiplies a number by itself, and by itself again' : 'Multiplies a number by itself'),
+    about: up => (up('expander.cube') ? 'Makes X × X × X' : 'Multiplies a number by itself'),
     make: ([x], up) => flat(up('expander.cube') ? mul(x, mul(x, x)) : mul(x, x)),
   },
   expo: {
     name: 'Exponentiator', color: '#1c7c86', dark: '#0e4f56', ins: [W, N], outs: [S], names: ['X', 'Y'], label: 'Xʸ',
-    about: 'Multiplies X by itself, Y times over', make: ([x, y], up) => flat(pow(up('expo.ten') ? mul(x, 10n) : x, up('expo.twice') ? mul(y, 2n) : y)),
+    about: up => `Multiplies Y copies of X${up('expo.ten') || up('expo.twice') ? '' : ': 2 and 5 make 2×2×2×2×2'}${up('expo.ten') ? '. X gets 10 times bigger first' : ''}${up('expo.twice') ? '. Y is doubled first' : ''}`, make: ([x, y], up) => flat(pow(up('expo.ten') ? mul(x, 10n) : x, up('expo.twice') ? mul(y, 2n) : y)),
   },
 
   prime: {
@@ -98,7 +103,7 @@ export const NODES: Record<NodeType, NodeDef> = {
   },
   concat: {
     name: 'Concatenator', color: '#a8562a', dark: '#6e3413', ins: [W, E], outs: [S], names: ['X', 'Y'], label: 'XY',
-    about: up => (up('concat.best') ? 'Sticks two numbers together, bigger one first or last, whichever makes more' : 'Sticks two numbers together: 12 and 34 make 1234'),
+    about: up => (up('concat.best') ? 'Sticks two numbers together in the order that makes more' : 'Sticks two numbers together: 12 and 34 make 1234'),
     make: ([x, y], up) => flat(up('concat.best') ? most(concat(x, y), concat(y, x)) : concat(x, y)),
   },
   mirror: {
@@ -119,7 +124,7 @@ export const NODES: Record<NodeType, NodeDef> = {
   },
   charger: { // straight on. The doubling is in solve()
     name: 'Supercharger', color: '#2f5fe0', dark: '#1a3a99', ins: [W], outs: [E], label: '⚡ ×2',
-    about: 'Cuts a number in half. Feed it straight into a Power Plant and the plant gives 2 times the ⚡', make: ([x]) => flat(div(x, 2n)),
+    about: 'Halves a number. Point it at a Power Plant to double its ⚡', make: ([x]) => flat(div(x, 2n)),
   },
 
   plant: { name: 'Power Plant', color: '#6b7488', dark: '#474f61', ins: [E, S, W, N], outs: [], label: '⚡', about: '', make: () => flat(0n) },
@@ -153,7 +158,7 @@ export const isSpecial = (t: NodeType): t is Special => (SPECIALS as string[]).i
 
 // ---- New pieces and upgrades ----
 /** One thing to win: a piece, or an upgrade that goes on sale. */
-export interface Win { at: Num; piece?: Basic; upgrade?: string }
+export interface Win { at: Num; piece?: Basic; upgrade?: string; /** Upgrades that come along with it. */ also?: string[] }
 /**
  * What the Exit must get in one pulse to win each thing, in order. Things are won one at a time and for good.
  * Each is a puzzle: can the pieces so far make this number? So only what changes the numbers is won here. What only makes stars come in faster
@@ -165,9 +170,8 @@ export const TRACK: Win[] = [
   { at: 3n, piece: 'inc' },
   { at: 5n, piece: 'round' },
   { at: 20n, piece: 'stacker' },
-  { at: 35n, upgrade: 'generator.val' },
+  { at: 35n, upgrade: 'generator.val', also: ['inc.val'] },
   { at: 55n, piece: 'adder' },
-  { at: 85n, upgrade: 'inc.val' },
   { at: 130n, upgrade: 'round.val' },
   { at: 200n, upgrade: 'stacker.val' },
   { at: 400n, piece: 'splitter' },
@@ -175,7 +179,9 @@ export const TRACK: Win[] = [
   { at: 4000n, piece: 'expander' },
   { at: pow10(48), piece: 'expo' },
 ];
-const PLACE = new Map(TRACK.map((w, i) => [w.piece ?? w.upgrade!, i]));
+/** Everything one win gives. */
+export const winIds = (w: Win): string[] => [w.piece ?? w.upgrade!, ...(w.also ?? [])];
+const PLACE = new Map(TRACK.flatMap((w, i) => winIds(w).map(id => [id, i] as const)));
 /** How many things must be won to have this piece or upgrade. Lower costs and extra ways in or out come along with their piece's levels. */
 export const winsFor = (id: string) => (PLACE.get(id) ?? (id.includes('.') ? PLACE.get(`${id.split('.')[0]}.val`) : undefined) ?? -1) + 1;
 /** What a pulse must make for the next win. Always at least a tenth more than the best so far, so one big jump can't win several things in a row. Any more than that punishes doing well. The first two are fixed. */
@@ -221,8 +227,8 @@ export const piecePrice = (t: Basic, owned: number, up: Up): Num => {
 
 // ---- Power: the lever that balances the game ----
 // Power numbers stay small. What a Power Plant must be fed grows enormously with distance.
-/** Every piece that grows numbers at X times Y or faster needs this much power just to be on the board. */
-export const POWER: Partial<Record<NodeType, number>> = { concat: 5, multiplier: 5, expander: 10, expo: 100 };
+/** Every piece that multiplies needs this much power just to be on the board. */
+export const POWER: Partial<Record<NodeType, number>> = { stacker: 1, concat: 5, multiplier: 5, expander: 10, expo: 100 };
 /** One Exponentiator makes a whole new size of number, so it has to wait for far-away plants. */
 export const powerOf = (t: NodeType) => POWER[t] ?? 0;
 /**
@@ -287,11 +293,12 @@ export function spot(seed: number, x: number, y: number): number {
 /** Puzzle boxes and treasure chests in each ring. Chests are commonest early on, and there are only ever six boxes, all of them close enough to solve by hand. */
 const BOXES = [0, 0, 1, 2, 3], CHESTS = [0, 2, 3, 4, 4];
 export const BOX_COUNT = 6;
-/** What is on a piece of land. Next to the Exit there are only chests. Further out a quarter of every ring is Power Plants. */
+/** What is on a piece of land. Next to the Exit there are two chests and one easy Power Plant, to learn on: it is what the first Stackers run on. Further out a quarter of every ring is Power Plants. */
 export function featureAt(seed: number, x: number, y: number): Feature {
   const d = distance(x, y);
   if (!d) return null;
   const plants = d > 1 ? d : 0, boxes = plants + (BOXES[d] ?? 0), chests = boxes + (CHESTS[d] ?? Math.ceil(d / 2)), i = spot(seed, x, y);
+  if (d === 1 && i === 3) return 'plant'; // last, so chests stayed where they were when it was added
   return i < plants ? 'plant' : i < boxes ? 'box' : i < chests ? 'chest' : null;
 }
 
@@ -359,7 +366,9 @@ export function nextPrize(from: 'box' | 'chest', seed: number, up: Up, found: Sp
 // ---- Upgrades ----
 export type Group = 'factory' | 'power' | Basic | Special;
 export interface UpgradeDef {
-  id: string; group: Group; icon: string; name: string; about: string | ((level: number, up: Up) => string); max: number; // Infinity if it never runs out
+  id: string; group: Group; icon: string; name: string;
+  /** What it does once `level` more than 0 have been bought: level 0 is the first. `own` is how many there are now, so it can say "4 ➜ 5". */
+  about: string | ((level: number, up: Up, own: number) => string); max: number; // Infinity if it never runs out
   price: (level: number) => Num;
   /** Level its piece must reach first. */
   level?: (bought: number) => number;
@@ -373,11 +382,16 @@ export interface UpgradeDef {
   secret?: boolean;
 }
 const at = (...zeros: number[]) => (l: number) => nice(zeros[l]);
+/** "4 ➜ 5", or just "5" if nothing changes. */
+const change = (now: string | number, then: string | number) => (`${now}` === `${then}` ? `${then}` : `${now} ➜ ${then}`);
+/** How many times less something costs. The first level has nothing to compare with. */
+const less = (own: number, l: number) => `${own ? change(own + 1, l + 2) : l + 2} times less than at first`;
+const percent = (x: number) => `${+(100 * x).toFixed(1)}%`;
 /** Endless: the number on the piece. Everything else about the piece waits for its level. */
-const level = (t: (typeof LEVELED)[number], first: number, more: number, about: (value: number) => string): UpgradeDef =>
-  ({ id: `${t}.val`, group: t, icon: '⬆️', name: 'Level up', about: l => about(Number(value(t, () => l + 1))), max: Infinity, price: endless(first, more) });
+const level = (t: (typeof LEVELED)[number], first: number, more: number, about: (value: string) => string): UpgradeDef =>
+  ({ id: `${t}.val`, group: t, icon: '⬆️', name: 'Level up', about: (l, _, own) => about(change(fmt(value(t, () => own)), fmt(value(t, () => l + 1)))), max: Infinity, price: endless(first, more) });
 const cheap = (t: (typeof LEVELED)[number]): UpgradeDef =>
-  ({ id: `${t}.cheap`, group: t, icon: '🏷️', name: 'Reduce cost', about: l => `${NODES[t].name}${t === 'round' ? ' pieces' : 's'} cost ${l + 2} times less`, max: Infinity, price: endless(3.4, 0.7), level: l => l + 3 });
+  ({ id: `${t}.cheap`, group: t, icon: '🏷️', name: `Cheaper ${NODES[t].name}s`, about: (l, _, own) => `${NODES[t].name}s cost ${less(own, l)}`, max: Infinity, price: endless(3.4, 0.7), level: l => l + 3 });
 const free = () => 0n;
 /** Something for the Collection. It changes one kind of piece, all Power Plants or the whole factory. */
 const thing = (id: string, group: Group, icon: string, name: string, about: string, more: { max?: number; coins?: number; secret?: boolean } = {}): UpgradeDef =>
@@ -385,27 +399,27 @@ const thing = (id: string, group: Group, icon: string, name: string, about: stri
 
 export const UPGRADES: UpgradeDef[] = [
   // On sale once enough stars have been earned: a little before anyone could save up for it, so there is something to save for
-  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up) => `A ${+(100 * critChance(id => (id === 'crit.chance' ? l + 1 : up(id)))).toFixed(1)}% chance each ⏱ of a critical, which fires extra ⏱ right away`, max: Infinity, price: l => (l ? endless(2, 0.8)(l) : 20n), after: 20n },
-  { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up) => `⏱ every ${+pulseSeconds(id => (id === 'pulse' ? l + 1 : up(id))).toFixed(2)} seconds`, max: Infinity, price: endless(2.3, 0.75), after: 100n },
-  { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: l => `Your factory makes ${+(100 * awayShare(() => l + 1)).toFixed(1)}% as much while you are away`, max: Infinity, price: endless(2.5, 0.8), after: 300n },
-  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up) => `A critical fires ${critPulses(id => (id === 'crit.bonus' ? l + 1 : up(id)))} ⏱ in a row`, max: 48, price: endless(3, 1), after: 600n },
-  { id: 'land', group: 'factory', icon: '🗺️', name: 'Reduce land cost', about: l => `New land costs ${l + 2} times less`, max: Infinity, price: endless(3, 1.4), after: 1000n },
+  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up, own) => { const chance = (n: number) => critChance(id => (id === 'crit.chance' ? n : up(id))), now = chance(own), then = percent(chance(l + 1)); return `Each ⏱ has a ${now ? change(percent(now), then) : then} chance to set off extra ⏱`; }, max: Infinity, price: l => (l ? endless(2, 0.8)(l) : 20n), after: 20n },
+  { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up, own) => { const every = (n: number) => +pulseSeconds(id => (id === 'pulse' ? n : up(id))).toFixed(2); return `⏱ every ${change(every(own), every(l + 1))} seconds`; }, max: Infinity, price: endless(2.3, 0.75), after: 100n },
+  { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: (l, _, own) => `Your factory makes ${change(percent(awayShare(() => own)), percent(awayShare(() => l + 1)))} as much while you are away`, max: Infinity, price: endless(2.5, 0.8), after: 300n },
+  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up, own) => { const row = (n: number) => critPulses(id => (id === 'crit.bonus' ? n : up(id))); return `A critical fires ${change(row(own), row(l + 1))} ⏱ in a row`; }, max: 48, price: endless(3, 1), after: 600n },
+  { id: 'land', group: 'factory', icon: '🗺️', name: 'Cheaper land', about: (l, _, own) => `New land costs ${less(own, l)}`, max: Infinity, price: endless(3, 1.4), after: 1000n },
   level('generator', 2.1, 0.78, v => `Generators make ${v}`),
-  { id: 'generator.way', group: 'generator', icon: '↔', name: 'More ways out', about: 'Generators push out of one more side', max: 3, price: at(4.3, 6.6, 9.6), level: l => [4, 8, 12][l] },
+  { id: 'generator.way', group: 'generator', icon: '↔', name: 'More ways out', about: 'Generators send their number out of one more side', max: 3, price: at(4.3, 6.6, 9.6), level: l => [4, 8, 12][l] },
   cheap('generator'),
   level('inc', 2.5, 0.78, v => `Incrementers add ${v}`),
   { id: 'inc.way', group: 'inc', icon: '⇥', name: 'Second way in', about: 'Incrementers can join two numbers', max: 1, price: at(4.8), level: () => 5 },
   cheap('inc'),
   level('stacker', 3.5, 1.8, v => `Stackers multiply by ${v}`),
   cheap('stacker'),
-  { ...level('round', 0, 0, v => `Round up to the next ${short(BigInt(v))}`), price: l => (l ? endless(4.7, 6)(l - 1) : nice(2.8)) }, // from 5 to 10 is a small step
+  { ...level('round', 0, 0, v => `Round Ups go to the ${v} times table`), price: l => (l ? endless(4.7, 6)(l - 1) : nice(2.8)) }, // from 5 to 10 is a small step
   cheap('round'),
 
   // Puzzle boxes
   thing('adder.twins', 'adder', '🐰', 'Bunny ears', 'If all the numbers going into an Adder are the same, the answer gets 10 times bigger'),
   thing('multiplier.way', 'multiplier', '🔱', 'Trident', 'Multipliers can multiply three numbers'),
   thing('multiplier.ten', 'multiplier', '🔍', 'Giant magnifying glass', 'Multipliers make their answer 10 times bigger'),
-  thing('expander.way', 'expander', '🚪', 'Secret door', 'Expanders push out of two sides'),
+  thing('expander.way', 'expander', '🚪', 'Secret door', 'Expanders send their number out of two sides'),
   thing('plants.power', 'power', '🔋', 'Big battery', 'Every working Power Plant gives 1 more ⚡', { max: 2 }),
   // Chests
   thing('adder.way', 'adder', '🐙', 'Helpful octopus', 'Adders can add three numbers'),
@@ -416,27 +430,27 @@ export const UPGRADES: UpgradeDef[] = [
   thing('expander.cheap', 'expander', '🎈', 'Party balloon', 'Expanders cost 1,000 times less'),
   thing('expander.cube', 'expander', '🧊', 'Ice cube', 'Expanders use the number three times: X × X × X'),
   thing('expo.ten', 'expo', '🧪', 'Growing potion', 'Exponentiators make X 10 times bigger first'),
-  thing('expo.twice', 'expo', '👓', 'Double glasses', 'Exponentiators count Y twice'),
+  thing('expo.twice', 'expo', '👓', 'Double glasses', 'Exponentiators double Y first'),
   thing('seven.more', 'seven', '🧦', 'Lucky socks', 'Lucky Sevens make 77'),
   thing('mirror.best', 'mirror', '🪞', 'Magic mirror', 'Mirrors only turn a number around if that makes it bigger'),
   thing('copier.twice', 'copier', '📸', 'Magic camera', 'Copiers make their number 2 times bigger'),
-  thing('concat.best', 'concat', '🍯', 'Sticky honey', 'Concatenators put the two numbers in whichever order makes more'),
+  thing('concat.best', 'concat', '🍯', 'Sticky honey', 'Concatenators put two numbers in the order that makes more'),
   thing('plants.need', 'power', '🍱', 'Lunch box', 'Power Plants need 10 times less', { max: 3 }),
   // Only by making one
   thing('hole', 'entangler', '🕳️', 'Black hole', 'Entanglers multiply all their numbers together instead of adding them. You made it by feeding one Entangler into another!', { secret: true }),
   // The Shop
   thing('away.bear', 'factory', '🧸', 'Sleepy bear', 'Your factory makes 2 times as much while you are away', { coins: 6 }),
   thing('crit.clover', 'factory', '🍀', 'Four-leaf clover', '5% more chance of a critical each ⏱', { coins: 8 }),
-  thing('pulse.shoes', 'factory', '👟', 'Speedy shoes', '⏱ goes round a bit faster', { coins: 10 }),
+  thing('pulse.shoes', 'factory', '👟', 'Speedy shoes', 'Each ⏱ takes 10% less time', { coins: 10 }),
   thing('land.map', 'factory', '🧭', 'Golden compass', 'New land costs 10 times less', { coins: 10 }),
   thing('crit.gloves', 'factory', '🥊', 'Boxing gloves', 'Criticals hit harder: they fire 3 more ⏱', { coins: 12 }),
-  thing('prime.more', 'prime', '👑', 'Prime crown', 'Prime Engines make primes 100 times bigger, not 10', { coins: 12 }),
-  thing('square.more', 'square', '🧇', 'Perfect waffle', 'Square Engines make squares 100 times bigger, not 25', { coins: 12 }),
+  thing('prime.more', 'prime', '👑', 'Prime crown', 'Prime Engines make primes 100 times bigger, instead of 10', { coins: 12 }),
+  thing('square.more', 'square', '🧇', 'Perfect waffle', 'Square Engines make squares 100 times bigger, instead of 25', { coins: 12 }),
 ];
 /** Upgrades bought with ★ on the Upgrades page, and objects for the Collection. */
 export const FOR_SALE = UPGRADES.filter(u => !u.boxed), THINGS = UPGRADES.filter(u => u.boxed);
 export const placeOf = (u: UpgradeDef): 'shop' | 'box' | 'chest' | 'secret' => (u.secret ? 'secret' : u.coins ? 'shop' : BOX_PRIZES.flat().includes(u.id) ? 'box' : 'chest');
-export const upgradeAbout = (u: UpgradeDef, level: number, up: Up) => (typeof u.about === 'string' ? u.about : u.about(Math.min(level, u.max - 1), up));
+export const upgradeAbout = (u: UpgradeDef, level: number, up: Up) => (typeof u.about === 'string' ? u.about : u.about(Math.min(level, u.max - 1), up, up(u.id)));
 /** Always a little faster, but never quite a quarter of a second. */
 export const pulseSeconds = (up: Up) => (0.25 + 4.75 / (1 + 0.4 * up('pulse'))) * (up('pulse.shoes') ? 0.9 : 1);
 /** How often a pulse is critical. The first level is 1 in 10. Levels add less and less, and never quite reach 6 in 10. */
