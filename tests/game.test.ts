@@ -123,7 +123,7 @@ test('every ring has plants, boxes and chests, always in the same places', () =>
   expect(featureAt(5, 0, 0)).toBeNull();
 });
 test('special pieces from chests are limited', () => {
-  const g = Game.fresh(7); g.total = 10n ** 9n;
+  const g = Game.fresh(7); g.total = 10n ** 9n; g.ups = { 'crit.chance': 1, pass: 1 }; g.purses = 1; // three chests opened
   const [x, y] = g.frontier().find(c => g.feature(...c) === 'chest')!;
   expect(g.found).toEqual([]);
   const got = g.buyChunk(x, y);
@@ -277,7 +277,7 @@ test('pieces are won by what one pulse makes, and kept', () => {
   g.remove(only(g, 'generator').id); run(g, 5.1);
   expect(fromText(toText(g)).game.isUnlocked('round')).toBe(true);
   for (let i = 1; i < TRACK.length; i++) expect(gt(TRACK[i].at, TRACK[i - 1].at)).toBe(true);
-  expect(TRACK.flatMap(w => w.piece ?? [])).toEqual(BASICS.slice(1)); // won in the order of the shelf
+  expect(TRACK.flatMap(w => w.piece ?? [])).toEqual(BASICS.slice(1).filter(t => t !== 'pass')); // won in the order of the shelf
 });
 /** The most that Generators and these pieces can make with only so much land, trying every way. Each side of the Exit gets its own line of pieces, and lines cannot share a square. */
 function most(pieces: ('inc' | 'round' | 'stacker')[], lands: string[]) {
@@ -319,7 +319,9 @@ test('the first three goals are puzzles that the pieces so far can solve', () =>
 test('what only makes stars faster goes on sale as stars are earned, spent or not, and piece upgrades come after the Stacker', () => {
   const g = Game.fresh(1), now = () => UPGRADES.filter(u => !u.boxed && g.canSeeUpgrade(u.id)).map(u => u.id);
   const at = (n: bigint) => { g.earned = n; return now(); };
-  expect([at(19n), at(20n), at(100n), at(300n), at(600n)].map(x => x.at(-1))).toEqual([undefined, 'crit.chance', 'pulse', 'away', 'crit.bonus']);
+  expect([at(20n), at(100n), at(300n), at(600n)].map(x => x.at(-1))).toEqual([undefined, 'pulse', 'away', 'away']); // no criticals before a chest has given them
+  expect(g.award('chest')).toEqual({ upgrade: 'crit.chance' });
+  expect([at(20n), at(600n)].map(x => x.join())).toEqual(['crit.chance', 'crit.chance,pulse,away,crit.bonus']);
   expect(at(1000n)).toEqual(['crit.chance', 'pulse', 'away', 'crit.bonus', 'land']);
   g.won = winsFor('stacker'); expect(now().length).toBe(5);
   expect(winsFor('inc.val')).toBe(winsFor('generator.val')); // both together
@@ -327,7 +329,7 @@ test('what only makes stars faster goes on sale as stars are earned, spent or no
   expect(winsFor('generator.val')).toBeLessThan(winsFor('adder'));
   // Spending doesn't take it back, and it is saved. Older factories that had hardly begun count the most they ever had.
   const h = Game.fresh(1); h.rotate(only(h, 'generator').id); run(h, 102); h.total = 0n;
-  expect([h.earned, h.canSeeUpgrade('crit.chance'), fromText(toText(h)).game.earned]).toEqual([20n, true, 20n]);
+  expect([h.earned, fromText(toText(h)).game.earned]).toEqual([20n, 20n]);
   const old = JSON.parse(toText(h)); delete old.earned; old.v = 21; old.peak = '150'; old.ups = { land: 1 };
   const back = fromText(JSON.stringify(old)).game; expect([back.earned, back.canSeeUpgrade('pulse'), back.canSeeUpgrade('away'), back.canSeeUpgrade('land')]).toEqual([150n, true, false, true]);
   old.won = 2; expect(fromText(JSON.stringify(old)).game.canSeeUpgrade('away')).toBe(true); // it was on sale already
@@ -383,6 +385,32 @@ test('a Generator level doubles a whole line of Stackers', () => {
   const line = (l: number) => puzzleNumber('gsssss', id => (id === 'generator.val' ? l : 0));
   expect([line(0), line(1), line(6)]).toEqual([32n, 64n, 2048n]);
 });
+test('a Pass-Thru carries a number between exactly one way out and one way in, and jams otherwise', () => {
+  const g = rich(), exit = only(g, 'exit'); // in the middle of the first land, at 1, 1
+  expect(g.build('pass', 1, 0)).toBeNull(); // not before the chest
+  g.ups.pass = 1;
+  const p = put(g, 'pass', 1, 0, S); expect([p.jam, p.made, p.rot, g.rotate(p.id)]).toEqual([false, null, 0, false]); // only a way in so far
+  const a = put(g, 'generator', 0, 0, E);
+  expect([p.ins, p.outs, p.made, p.useful, a.useful, g.gain, g.demand]).toEqual([[W], [S], 1n, true, true, 1n, 0]); // round the corner
+  const b = put(g, 'generator', 2, 0, W); expect([p.jam, p.made, g.gain]).toEqual([true, null, 0n]); // two ways out
+  g.rotate(b.id); expect([p.jam, g.gain]).toEqual([false, 1n]); // turned away, it doesn't count
+  g.remove(b.id); const c = put(g, 'round', 1, -1, N); expect([p.jam, g.gain]).toEqual([true, 0n]); // two ways in: the Exit and a Round Up
+  g.remove(c.id); g.remove(a.id);
+  // Several are one pipe
+  const q = put(g, 'pass', 0, 0); put(g, 'generator', 0, -1, S);
+  expect([q.outs, p.ins, g.gain]).toEqual([[E], [W], 1n]);
+  const r = put(g, 'pass', 2, 0); expect([p.jam, q.jam, r.jam, g.gain]).toEqual([true, true, true, 0n]); // a fork jams all of it
+  g.move(r.id, 6, 6); expect([p.jam, r.jam, g.gain]).toEqual([false, false, 1n]);
+  const back = fromText(toText(g)).game; expect([back.gain, back.count('pass'), back.isUnlocked('pass')]).toEqual([1n, 3, true]);
+  g.clear(); const ring = [[2, 2], [3, 2], [2, 3], [3, 3]].map(([x, y]) => put(g, 'pass', x, y)); expect(ring.map(n => n.jam)).toEqual([true, true, true, true]);
+  g.clear(); put(g, 'inc', 6, 5); for (const [x, y] of [[6, 6], [5, 6], [5, 5]]) put(g, 'pass', x, y); expect([g.loop, g.running]).toEqual([true, false]); // back into itself
+  expect(exit.made).toBe(0n);
+});
+test('older factories have criticals and the Pass-Thru if they got far enough for them', () => {
+  const old = (lands: number, earned: string) => { const g = Game.fresh(1), c = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([x, y]) => g.feature(x, y) === 'chest').slice(0, lands).map(l => l.join()); return fromText(JSON.stringify({ ...JSON.parse(toText(g)), v: 24, earned, chunks: ['0,0', ...c], found: ['seven', 'copier'].slice(0, lands) })).game; };
+  expect([old(0, '5'), old(0, '20'), old(1, '5'), old(2, '900')].map(g => [g.up('crit.chance'), g.isUnlocked('pass')])).toEqual([[0, false], [1, false], [1, false], [1, true]]);
+  expect([old(1, '30').award('chest'), old(2, '900').award('chest')]).toEqual([{ piece: 'pass' }, { coins: 4 }]);
+});
 test('however big a jump, only one thing is won, and the next always takes more', () => {
   const g = Game.fresh(1), gen = only(g, 'generator');
   g.rotate(gen.id); g.ups['generator.val'] = 10; g.solve(); // 1024 a pulse
@@ -427,7 +455,7 @@ test('version 5 saves keep their pieces', () => {
   const g = fromText(JSON.stringify({ v: 5, at: 1, owner: 'A', seed: 1, total: '100', peak: '500', biggest: '9', chunks: ['0,0'],
     ups: { 'constant.val': 2, stacker: 1, expander: 1 }, nodes: [{ id: 1, type: 'constant', cx: 0, cy: 1, rot: 0, spent: '0' }] })).game;
   expect([g.gain, g.best, g.isUnlocked('expander'), g.isUnlocked('expo')]).toEqual([4n, 9n, true, false]);
-  expect(g.ups).toEqual({ 'generator.val': 2 });
+  expect(g.ups).toEqual({ 'generator.val': 2, 'crit.chance': 1 }); // it was on sale by then
 });
 test('a puzzle box opens only for exactly its number, then gives its prize and is gone', () => {
   const g = Game.fresh(1);
@@ -509,9 +537,9 @@ test('chests and boxes hold every object that is not in the Shop, exactly as man
     for (let i = 0; i < BOX_COUNT; i++) { const id = nextPrize('box', seed, u => ups[u] ?? 0, []); expect(SPECIALS).not.toContain(id); take(id); boxes++; }
     for (let i = 0; i < 40; i++) { const id = nextPrize('chest', seed, u => ups[u] ?? 0, found, purses); take(id); order.push(id); }
     expect(order.slice(0, CHEST_PRIZES.length)).toEqual(CHEST_PRIZES); // the same in every factory
-    expect(order.lastIndexOf('seven')).toBe(0);
-    expect(new Set(order.slice(0, 10).filter(x => (SPECIALS as string[]).includes(x))).size).toBe(SPECIALS.length); // every kind within ten chests
-    expect(ups).toEqual(Object.fromEntries(THINGS.filter(u => !u.coins && !u.secret).map(u => [u.id, u.max])));
+    expect([order.lastIndexOf('seven'), order.indexOf('copier')]).toEqual([3, 5]); // late enough to learn without them
+    expect(new Set(order.slice(0, 12).filter(x => (SPECIALS as string[]).includes(x))).size).toBe(SPECIALS.length); // every kind within twelve chests
+    expect(ups).toEqual(Object.fromEntries([['crit.chance', 1], ['pass', 1], ...THINGS.filter(u => !u.coins && !u.secret).map(u => [u.id, u.max] as const)]));
     expect(boxes).toBe(6); expect(order.slice(CHEST_PRIZES.length)).toContain('coins'); // and they keep coming
   }
 });
@@ -545,7 +573,7 @@ test('the tree is sound', () => {
   for (const u of UPGRADES) {
     if (u.boxed) continue;
     if (u.level) for (let l = 1; l < Math.min(u.max, 20); l++) expect(u.level(l)).toBeGreaterThan(u.level(l - 1));
-    for (let l = 1; l < Math.min(u.max, 3000); l++) expect(gt(u.price(l), u.price(l - 1))).toBe(true);
+    for (let l = u.from === u.id ? 2 : 1; l < Math.min(u.max, 3000); l++) expect(gt(u.price(l), u.price(l - 1))).toBe(true);
   }
 });
 test('time away pays 1% of the pulses missed, and Night shift brings that towards 100%', () => {
@@ -575,7 +603,7 @@ test('saves from every older version keep land and money, and refund pieces', ()
     })).game;
     expect(g.total).toBe(130n);
     expect(g.chunks.has('1,0')).toBe(true);
-    expect(g.ups).toEqual({ pulse: 2 });
+    expect(g.ups).toEqual({ pulse: 2, 'crit.chance': 1 });
     expect([g.count('exit'), g.count('generator')]).toEqual([1, 1]);
   }
 });
@@ -749,16 +777,16 @@ test('everything behind an Entangler counts as working', () => {
   expect([near.useful, far.useful, src.useful, g.gain]).toEqual([true, true, true, 7n]);
 });
 test('Entanglers come two at a time, from chests and the Shop', () => {
-  const up = (id: string) => 0, found: Special[] = ['seven', 'mirror', 'copier'];
+  const first = { 'crit.chance': 1, pass: 1 } as Record<string, number>, up = (id: string) => first[id] ?? 0, found: Special[] = ['seven', 'mirror', 'copier'];
   expect(nextPrize('chest', 1, up, found, 1)).toBe('entangler');
   expect(nextPrize('chest', 1, up, [...found, 'entangler', 'entangler'], 1)).toBe('square');
-  const g = Game.fresh(3); g.found = [...found]; g.purses = 1; g.got = new Set(ACHIEVEMENTS.map(a => a.id));
+  const g = Game.fresh(3); g.found = [...found]; g.ups = { ...first }; g.purses = 1; g.got = new Set(ACHIEVEMENTS.map(a => a.id));
   expect([g.shop('entangler'), g.canShop('mirror')]).toEqual([false, true]); // not for sale before a chest has held some
   expect(g.award('chest')).toEqual({ special: 'entangler' });
   expect([g.spare('entangler'), g.found]).toEqual([2, [...found, 'entangler', 'entangler']]);
   // Whoever found them earlier, when they were in the second chest, gets everything else in order
-  expect(nextPrize('chest', 1, up, ['seven', 'entangler', 'entangler'])).toBe('copier');
-  expect(nextPrize('chest', 1, up, ['seven', 'entangler', 'entangler', 'mirror', 'copier', 'square'])).toBe('coins');
+  expect(nextPrize('chest', 1, up, ['seven', 'entangler', 'entangler'], 1)).toBe('mirror');
+  expect(nextPrize('chest', 1, up, ['seven', 'entangler', 'entangler', 'mirror', 'copier', 'square'], 1)).toBe('adder.way');
   expect([g.shopPrice('entangler'), g.shop('entangler'), g.spare('entangler'), g.shopPrice('entangler')]).toEqual([8, true, 4, 16]);
   const a = put(g, 'entangler', 0, 0); put(g, 'entangler', 2, 2);
   const back = fromText(toText(g)).game; expect([back.spare('entangler'), back.count('entangler'), back.nodes.get(a.id)!.type]).toEqual([2, 2, 'entangler']);
@@ -768,7 +796,7 @@ test('coins come from achievements, buy special pieces, and never come back', ()
   expect([g.coins, g.shop('seven')]).toEqual([0, false]);
   g.got = new Set(['ngoogol', 'n10']); // 3 + 1
   expect([g.coins, g.shop('seven'), g.coins]).toEqual([4, false, 4]); // only once a chest has held one
-  g.found = ['seven'];
+  g.found = ['seven']; g.ups = { 'crit.chance': 1 }; // the first level is a present, not a buy
   expect([g.shop('seven'), g.coins, g.spare('seven')]).toEqual([true, 1, 2]); // and one back for the first buy
   expect([g.got.has('shop'), g.shopPrice('seven'), g.shop('seven')]).toEqual([true, 8, false]);
   const n = put(g, 'seven', 0, 0);
@@ -777,10 +805,10 @@ test('coins come from achievements, buy special pieces, and never come back', ()
   const back = fromText(toText(g)).game;
   expect([back.coins, back.bought, [...back.got].sort(), back.stats]).toEqual([1, ['seven'], [...g.got].sort(), g.stats]);
   g.total = 10n ** 9n; g.buyChunk(...g.frontier().find(c => g.feature(...c) === 'chest')!);
-  expect(g.found).toEqual(CHEST_PRIZES.slice(0, 2)); // the Shop never changes what chests hold
+  expect([g.found, g.isUnlocked('pass')]).toEqual([['seven'], true]); // the Shop never changes what chests hold
 });
 test('chests and boxes give coins, and saves keep them', () => {
-  const g = Game.fresh(3); g.found = ['seven', 'copier'];
+  const g = Game.fresh(3); g.found = ['seven', 'copier']; g.ups = { 'crit.chance': 1, pass: 1 };
   expect([g.award('chest'), g.coins, g.purses]).toEqual([{ coins: 4 }, 4, 1]);
   expect(g.award('chest')).toEqual({ special: 'mirror' });
   const box = g.award('box'); expect('upgrade' in box && [g.up(box.upgrade), box.coins, g.coins]).toEqual([1, 3, 7]);
@@ -806,7 +834,7 @@ test('a Lucky Seven feeds all four sides, and mirroring needs no power', () => {
 test('a critical fires extra pulses in a quick row', () => {
   const at = (chance: number, bonus = 0) => (id: string) => ({ 'crit.chance': chance, 'crit.bonus': bonus })[id] ?? 0;
   expect([critChance(at(0)), critPulses(at(0)), critPulses(at(0, 5))]).toEqual([0, 2, 7]);
-  expect(critChance(at(1))).toBeCloseTo(0.1);
+  expect(critChance(at(1))).toBeCloseTo(0.05);
   for (let l = 1; l < 200; l++) { expect(critChance(at(l + 1))).toBeGreaterThan(critChance(at(l))); expect(critChance(at(l + 1)) - critChance(at(l))).toBeLessThan(critChance(at(l)) - critChance(at(l - 1))); }
   expect(critChance(id => (id === 'crit.chance' ? 1e9 : 1))).toBeLessThan(0.66);
   for (let n = 1; n < 60; n++) expect(critGap(n)).toBeLessThan(0.2); // the ⏱ never gets this fast
@@ -887,6 +915,6 @@ test('version 15 factories keep what they won, and swap far-away power for somet
   expect([sale(old(13)), old(13).isUnlocked('expo')]).toEqual([[true, true, true], true]);
   expect([old(1).goal, old(2).goal]).toEqual([5500n, 5500n]); // a goal set far too high comes down
   const g = old(11, { ups: { 'plants.far': 2, 'adder.way': 1 } });
-  expect([g.ups, g.found]).toEqual([{ 'adder.way': 1, 'round.val': 1 }, ['seven', 'copier']]);
+  expect([g.ups, g.found]).toEqual([{ 'adder.way': 1, 'round.val': 1, 'crit.chance': 1, pass: 1 }, []]); // the first two chests of today
   expect(old(11, {}, [{ id: 1, type: 'expander', cx: 0, cy: 0, rot: 0, spent: '40' }]).running).toBe(true);
 });

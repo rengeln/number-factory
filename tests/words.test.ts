@@ -12,7 +12,7 @@ test('upgrades say what there is now and what it will be', () => {
   expect(say('inc.cheap')).toBe('Incrementers cost 2 times less than at first');
   expect(say('inc.cheap', { 'inc.cheap': 1 })).toBe('Incrementers cost 2 ➜ 3 times less than at first');
   expect(say('land', { land: 4 })).toBe('New land costs 5 ➜ 6 times less than at first');
-  expect(say('crit.chance')).toBe('Each ⏱ has a 10% chance to set off extra ⏱');
+  expect(say('crit.chance')).toBe('Each ⏱ has a 5% chance to set off extra ⏱');
   expect(say('away')).toBe('Your factory makes 1% ➜ 10% as much while you are away');
   expect(say('crit.bonus')).toBe('A critical fires 2 ➜ 3 ⏱ in a row');
   expect(say('crit.bonus', { 'crit.bonus': 48 }, 0)).toBe('A critical fires 50 ⏱ in a row'); // all bought

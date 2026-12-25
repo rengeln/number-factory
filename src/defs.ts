@@ -1,7 +1,7 @@
 // The pieces, the upgrade tree, the land, and every tunable number in the game.
 import { Num, add, cmp, concat, div, fmt, gt, gte, isBig, isPrime, isSquare, mirror, mul, num, pow, pow10, short, tower } from './num';
 
-export type Basic = 'generator' | 'inc' | 'adder' | 'stacker' | 'round' | 'splitter' | 'multiplier' | 'expander' | 'expo';
+export type Basic = 'generator' | 'inc' | 'pass' | 'adder' | 'stacker' | 'round' | 'splitter' | 'multiplier' | 'expander' | 'expo';
 export type Special = 'prime' | 'concat' | 'mirror' | 'copier' | 'seven' | 'square' | 'entangler' | 'charger';
 /** The Exit, Power Plants and puzzle boxes are part of the land. */
 export type NodeType = Basic | Special | 'exit' | 'plant' | 'box';
@@ -74,6 +74,10 @@ export const NODES: Record<NodeType, NodeDef> = {
   round: { // straight on
     name: 'Round Up', color: '#12969a', dark: '#0a6064', ins: [W], outs: [E], label: up => `↑${short(value('round', up))}`,
     about: up => `Rounds up to the ${fmt(value('round', up))} times table${roundExample(value('round', up))}`, make: ([x], up) => flat(roundUp(x, value('round', up))),
+  },
+  pass: { // finds its own way in and out from what is next to it: see solve()
+    name: 'Pass-Thru', color: '#7d6c5c', dark: '#4e4238', ins: [W], outs: [E], label: 'PASS',
+    about: 'Carries a number straight on or round a corner. Put it between one way out and one way in', make: ([x]) => flat(x),
   },
   splitter: { // a T, the other way round
     name: 'Splitter', color: '#8a9a1c', dark: '#59640e', ins: [W], outs: [N, S], label: 'X|X',
@@ -148,7 +152,7 @@ export const outsOf = (t: NodeType, up: Up) => [...NODES[t].outs, ...extra(t, 'o
 export const labelOf = (t: NodeType, up: Up) => { const l = NODES[t].label; return typeof l === 'string' ? l : l(up); };
 export const aboutOf = (t: NodeType, up: Up) => { const a = NODES[t].about; return typeof a === 'string' ? a : a(up); };
 
-export const BASICS: Basic[] = ['generator', 'inc', 'round', 'stacker', 'adder', 'splitter', 'multiplier', 'expander', 'expo'];
+export const BASICS: Basic[] = ['generator', 'inc', 'round', 'pass', 'stacker', 'adder', 'splitter', 'multiplier', 'expander', 'expo'];
 export const SPECIALS: Special[] = ['prime', 'concat', 'mirror', 'copier', 'seven', 'square', 'entangler', 'charger'];
 /** Special pieces that come more than one at a time, from a chest or the Shop. */
 const PACKS: Partial<Record<Special, number>> = { entangler: 2 };
@@ -215,6 +219,7 @@ const PRICE: Record<Basic, (owned: number) => bigint> = {
   adder: n => 10n * 2n ** BigInt(n),
   stacker: n => 10n * 2n ** BigInt(n),
   round: n => 10n * 2n ** BigInt(n),
+  pass: n => 5n * 2n ** BigInt(n),
   splitter: n => 25n * 2n ** BigInt(n),
   multiplier: n => 60n * 2n ** BigInt(n),
   expander: n => 40n * 2n ** BigInt(n),
@@ -344,9 +349,9 @@ export function primeBlock(up: Up, rounds = true): number {
 // ---- Prizes ----
 /** Objects: upgrades that never go on sale for ★. Puzzle boxes hold the biggest, in an order that depends on the factory. */
 const BOX_PRIZES = [['plants.power', 'adder.twins', 'multiplier.way'], ['plants.power', 'expander.way', 'multiplier.ten']];
-/** What each treasure chest holds, in the order they are opened, wherever they are. Pieces that help with small numbers come first. Entanglers wait until there is a lot of land to reach across: about 13 pieces by the fifth chest. */
+/** What each treasure chest holds, in the order they are opened, wherever they are. The first gives criticals and the second a new piece to build with. Anything that makes big numbers by itself waits, so it can't take the place of learning to. Entanglers wait until there is a lot of land to reach across: about 13 pieces by the seventh chest. */
 export const CHEST_PRIZES = [
-  'seven', 'copier', 'coins', 'mirror', 'entangler', 'square', 'adder.way', 'prime', 'charger', 'concat', 'coins', 'seven.more', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'coins', 'plants.need',
+  'crit.chance', 'pass', 'coins', 'seven', 'mirror', 'copier', 'entangler', 'square', 'adder.way', 'prime', 'charger', 'concat', 'coins', 'seven.more', 'splitter.cheap', 'mirror.best', 'adder.cheap', 'coins', 'plants.need',
   'multiplier.cheap', 'copier.twice', 'expander.cheap', 'splitter.twice', 'coins', 'plants.need', 'copier', 'expander.cube', 'concat.best', 'plants.need', 'expo.ten', 'expo.twice',
 ];
 /** Coins in the nth chest that holds coins, counting from 0. */
@@ -374,6 +379,8 @@ export interface UpgradeDef {
   level?: (bought: number) => number;
   /** Stars to have earned, spent or not, before it goes on sale. */
   after?: Num;
+  /** Not on sale until this has come out of a chest. */
+  from?: string;
   /** An object for the Collection, never on the Upgrades page: it comes out of a chest or a puzzle box, or the Shop. */
   boxed?: boolean;
   /** Its price in the Shop. Only things that are never in a chest or box have one. */
@@ -398,11 +405,11 @@ const thing = (id: string, group: Group, icon: string, name: string, about: stri
   ({ id, group, icon, name, about, max: 1, price: free, boxed: true, ...more });
 
 export const UPGRADES: UpgradeDef[] = [
-  // On sale once enough stars have been earned: a little before anyone could save up for it, so there is something to save for
-  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up, own) => { const chance = (n: number) => critChance(id => (id === 'crit.chance' ? n : up(id))), now = chance(own), then = percent(chance(l + 1)); return `Each ⏱ has a ${now ? change(percent(now), then) : then} chance to set off extra ⏱`; }, max: Infinity, price: l => (l ? endless(2, 0.8)(l) : 20n), after: 20n },
+  // Critical chance comes from the first chest. The rest are on sale once enough stars have been earned: a little before anyone could save up for it, so there is something to save for
+  { id: 'crit.chance', group: 'factory', icon: '🎯', name: 'Critical chance', about: (l, up, own) => { const chance = (n: number) => critChance(id => (id === 'crit.chance' ? n : up(id))), now = chance(own), then = percent(chance(l + 1)); return `Each ⏱ has a ${now ? change(percent(now), then) : then} chance to set off extra ⏱`; }, max: Infinity, price: l => endless(2, 0.8)(Math.max(0, l - 1)), from: 'crit.chance' },
   { id: 'pulse', group: 'factory', icon: '⏱', name: 'Faster ⏱', about: (l, up, own) => { const every = (n: number) => +pulseSeconds(id => (id === 'pulse' ? n : up(id))).toFixed(2); return `⏱ every ${change(every(own), every(l + 1))} seconds`; }, max: Infinity, price: endless(2.3, 0.75), after: 100n },
   { id: 'away', group: 'factory', icon: '🌙', name: 'Night shift', about: (l, _, own) => `Your factory makes ${change(percent(awayShare(() => own)), percent(awayShare(() => l + 1)))} as much while you are away`, max: Infinity, price: endless(2.5, 0.8), after: 300n },
-  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up, own) => { const row = (n: number) => critPulses(id => (id === 'crit.bonus' ? n : up(id))); return `A critical fires ${change(row(own), row(l + 1))} ⏱ in a row`; }, max: 48, price: endless(3, 1), after: 600n },
+  { id: 'crit.bonus', group: 'factory', icon: '💥', name: 'Critical bonus', about: (l, up, own) => { const row = (n: number) => critPulses(id => (id === 'crit.bonus' ? n : up(id))); return `A critical fires ${change(row(own), row(l + 1))} ⏱ in a row`; }, max: 48, price: endless(3, 1), after: 600n, from: 'crit.chance' },
   { id: 'land', group: 'factory', icon: '🗺️', name: 'Cheaper land', about: (l, _, own) => `New land costs ${less(own, l)}`, max: Infinity, price: endless(3, 1.4), after: 1000n },
   level('generator', 2.1, 0.78, v => `Generators make ${v}`),
   { id: 'generator.way', group: 'generator', icon: '↔', name: 'More ways out', about: 'Generators send their number out of one more side', max: 3, price: at(4.3, 6.6, 9.6), level: l => [4, 8, 12][l] },
@@ -453,10 +460,10 @@ export const placeOf = (u: UpgradeDef): 'shop' | 'box' | 'chest' | 'secret' => (
 export const upgradeAbout = (u: UpgradeDef, level: number, up: Up) => (typeof u.about === 'string' ? u.about : u.about(Math.min(level, u.max - 1), up, up(u.id)));
 /** Always a little faster, but never quite a quarter of a second. */
 export const pulseSeconds = (up: Up) => (0.25 + 4.75 / (1 + 0.4 * up('pulse'))) * (up('pulse.shoes') ? 0.9 : 1);
-/** How often a pulse is critical. The first level is 1 in 10. Levels add less and less, and never quite reach 6 in 10. */
+/** How often a pulse is critical. The first level, from the first chest, is 1 in 20. Levels add less and less, and never quite reach 6 in 10. */
 /** How much of its usual a factory makes while nobody is there: 1% at first, creeping up on 100%. */
 export const awayShare = (up: Up) => 0.01 + (0.99 * up('away')) / (up('away') + 10);
-export const critChance = (up: Up) => (0.6 * up('crit.chance')) / (up('crit.chance') + 5) + 0.05 * up('crit.clover');
+export const critChance = (up: Up) => (0.6 * up('crit.chance')) / (up('crit.chance') + 11) + 0.05 * up('crit.clover');
 /** How many pulses a critical fires in a row, counting the one that started it. */
 export const critPulses = (up: Up) => 2 + up('crit.bonus') + 3 * up('crit.gloves');
 /** Seconds before the nth extra pulse of a critical. They come faster and faster, and always faster than the ⏱ itself. */

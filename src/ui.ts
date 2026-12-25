@@ -540,7 +540,7 @@ export class UI {
     tools.hidden = !at;
     if (!s || !at) return;
     const land = s.kind === 'land';
-    $('landBtn').hidden = !land; $('turnBtn').hidden = $('delBtn').hidden = land;
+    $('landBtn').hidden = !land; $('delBtn').hidden = land; $('turnBtn').hidden = land || (s.kind === 'node' && g.nodes.get(s.id)?.type === 'pass'); // that one turns itself
     if (land) { const price = g.chunkPrice(s.x, s.y); put($('landCost'), `${short(price)} ★`); $('landBtn').classList.toggle('poor', !gte(g.total, price)); }
     const side = this.right(), w = tools.offsetWidth, h = tools.offsetHeight, panel = document.querySelector('header .score')!.getBoundingClientRect(), floor = $('shelf').getBoundingClientRect().top - 8;
     // Under a piece, or over it if there is no room. Low on land, so what is on it still shows.
@@ -558,8 +558,8 @@ export class UI {
     if (!type) return;
     put($('tipName'), NODES[type].name);
     put($('tipAbout'), `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
-    put($('tipNow'), !n ? 'Tap a green square' : n.stuck ? (g.hole ? 'Caught in a black hole!' : 'Stuck in a loop!') : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
-    v.preview($<HTMLCanvasElement>('tipPiece'), type, n?.rot);
+    put($('tipNow'), !n ? 'Tap a green square' : n.stuck ? (g.hole ? 'Caught in a black hole!' : 'Stuck in a loop!') : n.jam ? 'Jammed! It touches too many ways in or out' : n.type === 'pass' && !n.ins.length ? 'Put it between a way out and a way in' : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
+    v.preview($<HTMLCanvasElement>('tipPiece'), type, n?.rot, n);
     tip.classList.toggle('loose', !card);
     const w = tip.offsetWidth, h = tip.offsetHeight, side = this.right(), shelf = $('shelf').getBoundingClientRect(), peers = $('peers').getBoundingClientRect();
     const low = side === innerWidth && peers.width ? Math.min(shelf.top, peers.top) : shelf.top, fit = (x: number) => Math.max(8, Math.min(side - w - 8, x));
@@ -774,6 +774,7 @@ export class UI {
   opened = (prize: Prize) => { this.prizes.push(prize); };
   /** Shows what was in a chest or box. */
   private reveal(prize: Prize) {
+    if ('piece' in prize) return this.prize(prize.piece);
     if (!('upgrade' in prize || 'special' in prize)) {
       const pile = el('div', 'chip found thing', '◉');
       put(pile, '◉'); pile.style.setProperty('--c', '#7a4a12'); pile.style.setProperty('--d', '#4f2e08');
@@ -786,7 +787,7 @@ export class UI {
     chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
     const box = this.open(el('h2', '', u ? `${u.name}!` : `You found ${some(type!)}!`), chip,
       el('p', '', u ? upgradeAbout(u, g.up(u.id) - 1, g.up) : aboutOf(type!, g.up) + (powerOf(type!) ? `. Needs ${powerOf(type!)} ⚡` : '')),
-      ...(u ? [el('p', 'keep', '🎒 It is in your Collection')] : []), ...('coins' in prize && prize.coins ? [el('p', 'keep', `And ${prize.coins} ◉ for the Shop!`)] : []), this.row(['Yay!', () => box.close(), 'buy']));
+      ...(u ? [el('p', 'keep', u.boxed ? '🎒 It is in your Collection' : '🔧 You can make it better on the Upgrades page')] : []), ...('coins' in prize && prize.coins ? [el('p', 'keep', `And ${prize.coins} ◉ for the Shop!`)] : []), this.row(['Yay!', () => box.close(), 'buy']));
     if (u) box.addEventListener('close', () => { sound.play('upgrade'); this.cheer(u); }, { once: true });
     this.settle(box);
     burst(chip, 26, 210);

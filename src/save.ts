@@ -3,7 +3,7 @@ import { ACHIEVEMENTS } from './achievements';
 import { GNode, Game } from './game';
 import { Num, add, gt, gte, parseNum, pow10 } from './num';
 
-export const SAVE_VERSION = 24;
+export const SAVE_VERSION = 25;
 /** The order things were won in up to version 16. */
 const WAS = ['adder', 'generator.val', 'stacker', 'pulse', 'splitter', 'inc.val', 'round', 'stacker.val', 'crit.chance', 'multiplier', 'land', 'expander', 'round.val', 'crit.bonus', 'expo'];
 /** And in version 17. */
@@ -30,7 +30,7 @@ interface Common {
 interface Old extends Common { v: 1 | 2 | 3 | 4; nodes: { spent: string }[] }
 /** Before version 7 there could be Power Plants next to the Exit. Version 5 called Generators "constant" and sold new pieces as upgrades. */
 interface Save extends Common {
-  v: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24; seed: number;
+  v: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25; seed: number;
   /** Special pieces found, boxes opened, and the puzzle on each box still shut, by land. Before version 8 every box was a chest. Version 8 boxes counted down, and there were no chests past the first. */
   found?: Special[]; opened?: number; boxes?: string[] | Record<string, string | number>; best?: string; wish?: string[];
   /** Things won, and the goal for the next. Before version 12 pieces came at a fixed best, and upgrades were always for sale. */
@@ -62,7 +62,7 @@ export function toText(g: Game, now = Date.now()): string {
 /** Throws if the text isn't a usable save. */
 export function fromText(text: string): { game: Game; at: number } {
   const raw = JSON.parse(text), s = (raw?.v === 5 ? JSON.parse(text.replace(/"constant(?=[".])/g, '"generator')) : raw) as Old | Save;
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(s?.v)) throw new Error('Unknown save version');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].includes(s?.v)) throw new Error('Unknown save version');
   // Older layouts don't work with today's pieces. Keep the land, total and any upgrades
   // that still exist, and refund every piece.
   const now = 'seed' in s, boxed = now && s.v >= 8 ? s : null;
@@ -91,6 +91,7 @@ export function fromText(text: string): { game: Game; at: number } {
   for (const u of UPGRADES) if (s.ups[u.id]) g.ups[u.id] = Math.min(u.max, Number(s.ups[u.id]));
   for (const c of g.chunks) { const [x, y] = c.split(',').map(Number); if (g.feature(x, y) === 'chest' && !taken(c)) g.award('chest'); } // land that has a chest now
   if (now && s.v < 16) for (let i = 0; i < (Number(s.ups['plants.far']) || 0); i++) g.award('chest'); // Far-away power is gone: have something else instead
+  if (Number(s.ups.pass)) g.ups.pass = 1;
   g.best = parseNum(('best' in s && s.best) || s.biggest);
   if ('wish' in s) for (const id of s.wish ?? []) { const u = UPGRADES.find(x => x.id === id); if (u && !u.boxed && g.up(id) < u.max) g.wish.add(id); }
   let next: string | undefined; // what an older factory was heading for
@@ -106,6 +107,12 @@ export function fromText(text: string): { game: Game; at: number } {
   else { hadRound ||= gte(g.best, ONCE.round!); TRACK.forEach(({ piece, upgrade, also = [] }, i) => { if (piece ? gte(g.best, ONCE[piece]!) || s.ups[piece] || (now && s.nodes.some(n => n.type === piece)) : [upgrade!, ...also].some(id => g.up(id))) g.won = i + 1; }); }
   // Before version 22 nobody counted stars earned, and nothing waited for them. What was on sale stays on sale.
   if (s.v < 22 && g.won) for (const u of UPGRADES) if (u.after && gt(u.after, g.earned)) g.earned = u.after;
+  // Before version 25 criticals went on sale after 20 stars, and the first two chests held other things. Whoever got that far has what they hold now.
+  if (s.v < 25) {
+    const chests = [...g.chunks].filter(c => { const [x, y] = c.split(',').map(Number); return g.feature(x, y) === 'chest'; }).length;
+    if (!g.up('crit.chance') && (chests || gte(g.earned, 20n))) g.ups['crit.chance'] = 1;
+    if (chests > 1) g.ups.pass = 1;
+  }
   // Before version 18 Round Up started at 10, which is now its second level.
   if (s.v < 18 && (hadRound || g.up('round.val'))) g.ups['round.val'] = g.up('round.val') + 1;
   const to = TRACK[g.won], goal = now && s.v >= 12 && s.goal && (s.v >= 23 || (to && next === (to.piece ?? to.upgrade) && !(s.v < 16 && (s.won === 8 || s.won === 12)))) ? parseNum(s.goal) : 0n;

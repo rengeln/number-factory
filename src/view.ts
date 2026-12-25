@@ -654,12 +654,12 @@ export class View {
   }
 
   /** Draws one piece on its own small canvas, with its ways in and out. */
-  preview(cv: HTMLCanvasElement, type: Basic | Special, rot = 0) {
+  preview(cv: HTMLCanvasElement, type: Basic | Special, rot = 0, n?: GNode) {
     const wide = 116, d = Math.min(devicePixelRatio || 1, 2), size = Math.round(wide * d), was = this.ctx;
     if (cv.width !== size) cv.width = cv.height = size;
     this.ctx = cv.getContext('2d')!;
     this.ctx.setTransform(d, 0, 0, d, 0, 0); this.ctx.clearRect(0, 0, wide, wide);
-    this.shape(type, rot, { x: wide / 2, y: wide / 2 }, 1);
+    this.shape(type, rot, { x: wide / 2, y: wide / 2 }, 1, type === 'pass' ? n : undefined); // that one shows which way it goes now
     this.ctx = was;
   }
 
@@ -720,11 +720,12 @@ export class View {
     const c = this.ctx, d = NODES[type], h = SIZE / 2, up = this.game.up;
     c.save();
     c.translate(p.x, p.y); c.scale(CALM ? scale : (scale + (n ? wide : scale)) / 2 + (scale - 1) * 0.5, scale);
-    const deep = insOf(type, up).length > 3 ? 11 : 15, half = deep + 1; // four deep notches would leave an X
+    const ways = type === 'pass' && n ? { ins: n.ins, outs: n.outs } : { ins: insOf(type, up), outs: outsOf(type, up) }; // a Pass-Thru has none until it fits
+    const deep = ways.ins.length > 3 ? 11 : 15, half = deep + 1; // four deep notches would leave an X
     // The body, with a notch cut right out of it for every way in.
     const body = () => {
       c.beginPath(); c.rect(-SIZE, -SIZE, SIZE * 2, SIZE * 2);
-      for (const side of insOf(type, up)) {
+      for (const side of ways.ins) {
         const a = ((side + angle) * Math.PI) / 2, at = (x: number, y: number): [number, number] => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
         c.moveTo(...at(h + 2, -half - 2)); c.lineTo(...at(h - deep, 0)); c.lineTo(...at(h + 2, half + 2)); c.closePath();
       }
@@ -740,12 +741,12 @@ export class View {
     c.save();
     c.rotate((angle * Math.PI) / 2);
     c.lineJoin = c.lineCap = 'round';
-    insOf(type, up).forEach((side, i) => { // a bright lip, so the notch shows on any colour. It lights up gold in a working circuit
+    ways.ins.forEach((side, i) => { // a bright lip, so the notch shows on any colour. It lights up gold in a working circuit
       const live = !!n?.useful && n.got[i] != null && this.game.running;
       c.save(); c.rotate((side * Math.PI) / 2);
       c.beginPath(); c.moveTo(h - 1, 1 - half); c.lineTo(h - deep, 0); c.lineTo(h - 1, half - 1); c.lineWidth = live ? 5 : 4; c.strokeStyle = live ? GOLD : '#fff'; c.stroke(); c.restore();
     });
-    outsOf(type, up).forEach((side, i) => {
+    ways.outs.forEach((side, i) => {
       const joined = !n || n.feeds[i] != null, x = h - 1 + (joined ? pop * 4 : 0); // a way out that leads nowhere is a dull shadow of itself
       c.save(); c.rotate((side * Math.PI) / 2);
       c.beginPath(); c.moveTo(x, -14); c.lineTo(x + 13, 0); c.lineTo(x, 14); c.closePath();
@@ -765,6 +766,7 @@ export class View {
     } else if (type === 'plant') this.icon('⚡', 0, -2, 38);
     else if (type === 'box') { this.padlock(0, n ? -14 : -3, n ? 21 : 42); }
     else if (type === 'exit') this.icon('★', 0, -3, 46);
+    else if (n?.jam) this.text('JAM!', 0, -2, 24, '#ffd0c4', SIZE - 20, 6);
     else if (labelOf(type, up).includes(' ')) labelOf(type, up).split(' ').forEach((line, i) => this.text(line, 0, i ? 13 : -14, i ? 22 : 20, '#fff', SIZE - 20, 5)); // over and under any notch
     else this.text(labelOf(type, up), 0, -2, type === 'expander' || type === 'expo' ? 34 : 28, '#fff', SIZE - 42, 6);
     d.names?.forEach((name, i) => { // the order matters, so name the ways in

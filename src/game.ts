@@ -1,6 +1,6 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
-  Basic, CHUNK, COINS, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
+  Basic, CHUNK, COINS, E, S, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
   BOX_COINS, awayShare, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
@@ -28,6 +28,8 @@ export interface GNode {
   shares?: boolean;
   /** Part of a loop, or on the way from one Entangler into another, which makes a black hole. */
   stuck?: boolean;
+  /** A Pass-Thru touching too much, or two ways in or two ways out. */
+  jam?: boolean;
   /** A Power Plant fed by a Supercharger. */
   boost?: boolean;
   /** Name of its trick, if it worked. */
@@ -42,7 +44,7 @@ export interface GNode {
   tried?: Num;
 }
 /** What came out of a box: an upgrade's id, or a special piece. */
-export type Prize = { upgrade: string; coins?: number } | { special: Special } | { coins: number };
+export type Prize = { upgrade: string; coins?: number } | { piece: Basic } | { special: Special } | { coins: number };
 export type GameEvent =
   | { kind: 'score'; node: number; side: number; val: Num }
   | { kind: 'trick'; node: number; text: string }
@@ -193,6 +195,7 @@ export class Game {
   // ---- Building ----
   isUnlocked(type: NodeType) {
     if (isSpecial(type)) return this.found.includes(type) || this.bought.includes(type);
+    if (type === 'pass') return this.up('pass') > 0; // out of a chest
     return isBasic(type) && this.won >= winsFor(type);
   }
   priceOf(type: Basic) { return piecePrice(type, this.count(type), this.up); }
@@ -203,7 +206,7 @@ export class Game {
     if (isBasic(type)) price = this.priceOf(type);
     else if (!isSpecial(type) || this.spare(type) < 1) return null;
     if (!this.pay(price)) return null;
-    const n = this.spawn(type, cx, cy, price, rot);
+    const n = this.spawn(type, cx, cy, price, type === 'pass' ? 0 : rot);
     this.solve();
     return n;
   }
@@ -221,7 +224,7 @@ export class Game {
 
   rotate(id: number): boolean {
     const n = this.nodes.get(id);
-    if (!n || fixed(n)) return false;
+    if (!n || fixed(n) || n.type === 'pass') return false; // a Pass-Thru finds its own way
     n.rot = (n.rot + 1) % 4;
     this.note('turns');
     this.solve();
@@ -256,7 +259,7 @@ export class Game {
     return level > levelOf(u.group, this.up) ? { level } : null;
   }
   /** Is it for sale yet? Upgrades to pieces are won one at a time, like pieces. The rest take a number of stars earned. */
-  onSale(u: UpgradeDef) { return !!u.boxed || (this.won >= winsFor(u.id) && (!u.after || this.up(u.id) > 0 || gte(this.earned, u.after))); }
+  onSale(u: UpgradeDef) { return !!u.boxed || (this.won >= winsFor(u.id) && (!u.from || this.up(u.from) > 0) && (!u.after || this.up(u.id) > 0 || gte(this.earned, u.after))); }
   canSeeUpgrade(id: string) { const u = UPGRADES.find(x => x.id === id)!; return this.onSale(u) && (!isBasic(u.group as NodeType) || this.isUnlocked(u.group as NodeType)) && !this.blocked(u); }
 
   /** How many levels one tap buys, and what they cost together. */
@@ -320,6 +323,7 @@ export class Game {
   award(from: 'chest' | 'box'): Prize {
     const id = nextPrize(from, this.seed, this.up, this.found, this.purses);
     if (id === 'coins') { const coins = chestCoins(this.purses++); this.treasure += coins; return { coins }; }
+    if (isBasic(id as NodeType)) { this.ups[id] = 1; return { piece: id as Basic }; }
     if (!isSpecial(id as NodeType)) { this.ups[id] = this.up(id) + 1; if (from === 'chest') return { upgrade: id }; this.treasure += BOX_COINS; return { upgrade: id, coins: BOX_COINS }; }
     const special = id as Special;
     this.found.push(...Array<Special>(packOf(special)).fill(special));
@@ -355,8 +359,9 @@ export class Game {
       n.got = n.ins.map(() => null);
       n.feeds = n.outs.map(() => null);
       if (n.recipe) n.want = puzzleNumber(n.recipe, this.up);
-      n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0; n.shares = n.stuck = n.boost = false;
+      n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0; n.shares = n.stuck = n.boost = n.jam = false;
     }
+    this.lay(at);
     // A way out feeds the piece it faces, if that piece has a way in on the touching side.
     const source = new Map<string, GNode>();
     for (const n of this.nodes.values()) n.outs.forEach((side, i) => {
@@ -424,6 +429,38 @@ export class Game {
     }
     this.running = !this.hole && !this.loop && !this.short;
     if (this.hole && !this.up('hole')) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is kept, and from then on Entanglers multiply
+  }
+
+  /** Works out which way every Pass-Thru goes. It needs exactly one way out and one way in next to it. Several in a row are one pipe, and one bad join jams all of it. */
+  private lay(at: Map<string, GNode>) {
+    const passes = [...this.nodes.values()].filter(n => n.type === 'pass'), done = new Set<GNode>();
+    const beside = (n: GNode, side: number) => at.get(`${n.cx + STEP[side][0]},${n.cy + STEP[side][1]}`);
+    for (const n of passes) { n.ins = []; n.outs = []; n.got = []; n.feeds = []; }
+    for (const first of passes) {
+      if (done.has(first)) continue;
+      const pipe = [first], joins = new Map<GNode, number[]>();
+      let from: [GNode, number][] = [], to = 0;
+      done.add(first);
+      for (const n of pipe) {
+        const sides: number[] = [];
+        for (const side of [E, S, W, N]) {
+          const next = beside(n, side), back = (side + W) % 4;
+          if (!next) continue;
+          if (next.type === 'pass') { sides.push(side); if (!done.has(next)) { done.add(next); pipe.push(next); } }
+          else if (next.outs.includes(back)) { sides.push(side); from.push([n, side]); }
+          else if (next.ins.includes(back)) { sides.push(side); to++; }
+        }
+        joins.set(n, sides);
+      }
+      if (from.length > 1 || to > 1 || pipe.some(n => joins.get(n)!.length > 2) || (pipe.length > 2 && !from.length && !to && pipe.every(n => joins.get(n)!.length === 2))) { for (const n of pipe) n.jam = true; continue; }
+      if (!from.length || !to || pipe.some(n => joins.get(n)!.length < 2)) continue; // not finished yet
+      for (let [n, side] = from[0]; ;) {
+        const out = joins.get(n)!.find(s => s !== side)!, next = beside(n, out)!;
+        n.ins = [side]; n.outs = [out]; n.got = [null]; n.feeds = [null];
+        if (next.type !== 'pass') break;
+        n = next; side = (out + W) % 4;
+      }
+    }
   }
 
   /** Marks every piece that feeds itself, by any route. No order of working them out would be the right one, so a loop stops the factory. */

@@ -11,7 +11,7 @@ test('the log notes when things first happen, and how many', () => {
   log.touch(); wait(10); expect(log.d.items).toEqual({});
   g.build('generator', 2, 1); wait(5); g.build('generator', 0, 0); g.won = 2; g.best = 100n; wait(5);
   g.ups['generator.val'] = 3; g.buyChunk(1, 0); wait(1);
-  expect(log.d.items).toEqual({ generator: [11, 2], 'generator.val': [21, 3] });
+  expect(log.d.items).toEqual({ generator: [11, 2], 'generator.val': [21, 3], 'crit.chance': [21, 1] }); // from the chest
   expect([log.d.won, log.d.sizes, log.d.land]).toEqual([[16, 16], { 1: 16, 2: 16 }, { 2: 21 }]);
   wait(60); expect([log.d.open, log.d.active]).toEqual([81, 29]);
 });

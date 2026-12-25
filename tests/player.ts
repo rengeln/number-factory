@@ -110,6 +110,7 @@ export function play(seed: number, think: number, ideas: number) {
         for (let i = 0; i < ideas; i++) { const p = sketch(near, (x, y) => g.isFree(x, y) || lent.some(n => n.cx === x && n.cy === y), 12, Math.min(power, gives - 1)); if (p && gte(p.val, plantNeed(g.plantDistance(near), g.up)) && gte(add(g.total, refund), p.cost) && (!pick || p.power < pick.power)) pick = p; }
         if (pick) { if (pick.squares.some(s => !g.isFree(s.cx, s.cy)) || gt(pick.cost, g.total) || pick.power > g.supply - g.demand) clear(exit.id); lay(near.id, pick); continue; }
       }
+      if (!g.gain && !gte(g.total, g.priceOf('generator'))) for (const id of [...mine.keys()]) clear(id); // broke, with nothing coming in: take it all back and start again
       if (!g.gain && g.isFree(exit.cx - 1, exit.cy)) { const n = g.build('generator', exit.cx - 1, exit.cy, 0); if (n) mine.set(exit.id, [...(mine.get(exit.id) ?? []), n.id]); }
       if (saving && rnd(4)) continue;
       const side = rnd(4), all = (mine.get(exit.id) ?? []).map(i => g.nodes.get(i)!), whole = !rnd(4), arm: GNode[] = whole ? [...all] : []; // now and then: would one long line beat everything there is?
