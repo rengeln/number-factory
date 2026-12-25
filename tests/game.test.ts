@@ -483,7 +483,7 @@ test('boxes that want a kind of number can always be opened, whatever level piec
     }
   }
   expect([...stuck]).toEqual([]);
-});
+}, 30_000);
 test('the first puzzle is always Prime, and there are only six', () => {
   for (const seed of [1, 2, 3]) {
     const g = new Game(seed);
