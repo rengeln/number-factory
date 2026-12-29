@@ -159,3 +159,5 @@ export function load(): ReturnType<typeof fromText> | null {
   }
 }
 export const wipe = () => localStorage.removeItem(KEY);
+/** Whose factory it is, without opening it. */
+export function ownerName(): string { try { return String(JSON.parse(localStorage.getItem(KEY) ?? 'null')?.owner ?? ''); } catch { return ''; } }

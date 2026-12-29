@@ -1,13 +1,14 @@
 // The buttons, menus and messages around the factory floor.
 import { ACHIEVEMENTS, Achievement, Facts, PAGES, Page } from './achievements';
 import {
-  BASICS, Basic, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, RULES, winIds, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
+  BASICS, Basic, Piece, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, RULES, winIds, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
 } from './defs';
 import { GOAL, eraOf, goalAfter } from './eras';
 import { Game, GNode, Prize } from './game';
 import { add, cmp, Num, commas, digits, fmt, gte, isBig, milestone, short, sub } from './num';
 import { Log, PLAYTEST_EMAIL, mailLink } from './log';
 import { fromText, toText } from './save';
+import { loadProgress, readProgress, setMode, storeProgress, writeProgress } from './puzzle';
 import { sound } from './sound';
 import { CALM, Tags, View, exact, wrongText } from './view';
 
@@ -19,13 +20,13 @@ const TAGS: Record<Tags, { next: Tags; word: string; says: string }> = {
   none: { next: 'some', word: 'None', says: 'Numbers are hidden. Tap a piece to see its own' },
 };
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag); if (cls) e.className = cls; if (text) put(e, text); return e;
 }
 const written = new WeakMap<HTMLElement, string>();
 /** Set an element's words. ★ (value), ⚡ (power), ⏱ (a pulse) and ◉ (a coin) become drawn icons. */
-function put(e: HTMLElement, t: string) {
+export function put(e: HTMLElement, t: string) {
   if (written.get(e) === t) return;
   written.set(e, t);
   e.replaceChildren(...t.split(/([★⚡⏱◉])/).filter(Boolean).map(bit => {
@@ -39,9 +40,9 @@ function put(e: HTMLElement, t: string) {
 /** How long to leave a message up, in milliseconds: long enough for somebody who is still learning to read. */
 const readFor = (text: string) => Math.max(3000, Math.min(8000, 1000 + 450 * text.split(' ').length));
 /** Restart a one-off CSS animation. */
-function play(e: Element, cls: string) { e.classList.remove(cls); void (e as HTMLElement).offsetWidth; e.classList.add(cls); }
+export function play(e: Element, cls: string) { e.classList.remove(cls); void (e as HTMLElement).offsetWidth; e.classList.add(cls); }
 /** Stars burst out of something on the page. */
-function burst(from: Element, n = 14, reach = 130) {
+export function burst(from: Element, n = 14, reach = 130) {
   if (CALM) return;
   const r = from.getBoundingClientRect(), home = from.closest('dialog') ?? document.body;
   for (let i = 0; i < n; i++) {
@@ -55,64 +56,63 @@ function burst(from: Element, n = 14, reach = 130) {
 const CHEST = '<svg viewBox="-56 -48 112 96" width="190" aria-hidden="true"><g stroke="#26314a" stroke-width="5" stroke-linejoin="round"><rect x="-46" y="-6" width="92" height="44" rx="8" fill="#a8562a"/><path class="lid" d="M-46-6v-10q0-22 22-22h48q22 0 22 22v10z" fill="#c8743c"/><rect x="-11" y="-14" width="22" height="24" rx="5" fill="#ffd23d"/></g></svg>';
 
 /** Pages that fill the screen. Only one is open at a time. */
-const SHEETS = ['tree', 'awards', 'shop', 'things'] as const;
+const SHEETS = ['tree', 'awards', 'shop', 'things', 'puzzles'] as const;
 type Sheet = (typeof SHEETS)[number];
-const openSheet = () => SHEETS.find(p => !$(p).hidden);
-const turnTo = (page?: Sheet) => { for (const p of SHEETS) $(p).hidden = p !== page; };
+export const openSheet = () => SHEETS.find(p => !$(p).hidden);
+export const turnTo = (page?: Sheet) => { for (const p of SHEETS) $(p).hidden = p !== page; };
 /** Where to look for an object. */
 const WHERE = { shop: '🛒 In the Shop', box: '🔓 In a puzzle box', chest: '🧰 In a treasure chest', secret: '🤫 A secret! Try things with Entanglers' };
 /** The colour of what an object changes. */
 const tint = (u: UpgradeDef) => (u.group === 'factory' ? NODES.exit : u.group === 'power' ? NODES.plant : NODES[u.group]);
 
 /** Phones have no room for long number names. The same test as in style.css. */
-const SMALL = matchMedia('(max-width: 640px), (max-height: 480px)');
+export const SMALL = matchMedia('(max-width: 640px), (max-height: 480px)');
 /** "a Mirror", or "2 Entanglers" for pieces that come in pairs. */
 const some = (t: Special) => (packOf(t) > 1 ? `${packOf(t)} ${NODES[t].name}s` : `a ${NODES[t].name}`);
 const brief = (n: Num) => (SMALL.matches ? short(n) : fmt(n));
 
-type Piece = Basic | Special;
 /** Says which piece it is for, since many pieces have a "Level up". An object's own name is enough. */
 const fullName = (u: UpgradeDef) => (!u.boxed && isBasic(u.group as Basic) && !u.name.includes(NODES[u.group as Basic].name) ? `${NODES[u.group as Basic].name}: ${u.name}` : u.name);
 
 export class UI {
   view!: View;
-  private cards = new Map<Piece, { root: HTMLElement; price: HTMLElement; chip: HTMLElement }>();
-  private ups = new Map<string, { root: HTMLElement; name: HTMLElement; about: HTMLElement; cost: HTMLElement; wish: HTMLElement; ico: HTMLElement }>();
-  private heads = new Map<Group, HTMLElement>();
+  protected cards = new Map<Piece, { root: HTMLElement; price: HTMLElement; chip: HTMLElement }>();
+  protected ups = new Map<string, { root: HTMLElement; name: HTMLElement; about: HTMLElement; cost: HTMLElement; wish: HTMLElement; ico: HTMLElement }>();
+  protected heads = new Map<Group, HTMLElement>();
   /** What there is to spend, shown on the Upgrades page. */
-  private purse = el('div', 'purse');
+  protected purse = el('div', 'purse');
   /** Wished upgrades already offered, so "Not yet" is respected until the chance comes round again. */
-  private asked = new Set<string>();
-  private groups = new Map<Group, HTMLElement>();
-  private lastMilestone: string;
+  protected asked = new Set<string>();
+  protected groups = new Map<Group, HTMLElement>();
+  protected lastMilestone: string;
   /** How many wins were already noticed, and ones waiting for a quiet moment. */
-  private known: number;
-  private won: Win[] = [];
+  protected known: number;
+  protected won: Win[] = [];
   /** Upgrades already seen to be on sale, and ones waiting to be shown. These are not won: enough stars have been earned. */
-  private seen: Set<string>;
-  private fresh: UpgradeDef[] = [];
+  protected seen: Set<string>;
+  protected fresh: UpgradeDef[] = [];
   /** Prizes from opened boxes, not shown yet. */
-  private prizes: Prize[] = [];
+  protected prizes: Prize[] = [];
   /** Achievements already noticed, and medals waiting to be shown. */
-  private had: Set<string>;
-  private medals: Achievement[] = [];
-  private lull = 0;
-  private rows = new Map<string, { root: HTMLElement; fill: HTMLElement; far: HTMLElement }>();
-  private tallies = new Map<Page, HTMLElement>();
+  protected had: Set<string>;
+  protected medals: Achievement[] = [];
+  protected lull = 0;
+  protected rows = new Map<string, { root: HTMLElement; fill: HTMLElement; far: HTMLElement }>();
+  protected tallies = new Map<Page, HTMLElement>();
   /** What the Shop sells: special pieces and objects, by id. */
-  private wares = new Map<string, { root: HTMLElement; about: HTMLElement; have: HTMLElement; buy: HTMLElement; piece?: HTMLCanvasElement }>();
-  private finds = new Map<string, { root: HTMLElement; ico: HTMLElement; name: HTMLElement; about: HTMLElement; have: HTMLElement }>();
-  private kept = new Map<Special, { root: HTMLElement; piece: HTMLCanvasElement; about: HTMLElement; have: HTMLElement }>();
+  protected wares = new Map<string, { root: HTMLElement; about: HTMLElement; have: HTMLElement; buy: HTMLElement; piece?: HTMLCanvasElement }>();
+  protected finds = new Map<string, { root: HTMLElement; ico: HTMLElement; name: HTMLElement; about: HTMLElement; have: HTMLElement }>();
+  protected kept = new Map<Special, { root: HTMLElement; piece: HTMLCanvasElement; about: HTMLElement; have: HTMLElement }>();
   /** Things in the Collection when it was last open. */
-  private admired: number;
-  private quiet = 0;
-  private lastGain: Num;
-  private era: number;
+  protected admired: number;
+  protected quiet = 0;
+  protected lastGain: Num;
+  protected era: number;
   /** The total on screen, rolling towards the real one. */
-  private shown: Num;
-  private nudge = 0;
+  protected shown: Num;
+  protected nudge = 0;
 
-  constructor(private game: Game, private log: Log, private replace: (g: Game | null) => void) {
+  constructor(protected game: Game, protected log: Log, protected replace: (g: Game | null) => void) {
     this.lastMilestone = milestone(game.best);
     this.era = eraOf(game.best);
     this.known = game.won;
@@ -132,6 +132,7 @@ export class UI {
     $('shopBtn').onclick = () => this.openPage('shop');
     $('thingsBtn').onclick = () => this.openPage('things');
     $('tagBtn').onclick = () => { this.setTags(TAGS[this.view.tags].next); this.toast(TAGS[this.view.tags].says + (this.view.tags !== 'none' && this.view.far ? '. Zoom in to see them' : '')); };
+    $('modeBtn').onclick = () => { setMode(true); location.reload(); }; // the factory is saved as the page closes
     $('menuBtn').onclick = () => this.menu();
     $('total').onclick = () => this.digits();
     $('soundBtn').onclick = () => { const on = !(sound.music || sound.effects); sound.set('music', on); sound.set('effects', on); this.speaker(); };
@@ -145,14 +146,14 @@ export class UI {
   }
   /** Call once the view is there. */
   start() { const t = localStorage.getItem(TAG_KEY) as Tags; this.setTags(t in TAGS ? t : 'some'); }
-  private setTags(t: Tags) {
+  protected setTags(t: Tags) {
     this.view.tags = t;
     localStorage.setItem(TAG_KEY, t);
     const b = $('tagBtn');
     put(b.children[0] as HTMLElement, '12'); put(b.children[1] as HTMLElement, TAGS[t].word);
     b.className = `big ${t}`; b.setAttribute('aria-label', `Numbers between pieces: ${TAGS[t].word}`);
   }
-  private speaker() { put($('soundBtn'), sound.music || sound.effects ? '🔊' : '🔇'); }
+  protected speaker() { put($('soundBtn'), sound.music || sound.effects ? '🔊' : '🔇'); }
 
   /** Say no, with a buzz. */
   nope = (text: string, shake?: Element) => { this.toast(text); sound.play('no'); if (shake) play(shake, 'nope'); };
@@ -172,7 +173,7 @@ export class UI {
     this.follow();
   }
   /** What each pulse makes, as big and lively as the total. */
-  private score() {
+  protected score() {
     const g = this.game, now = g.running ? g.gain : 0n, change = cmp(now, this.lastGain);
     put($('gain'), g.running ? `+${brief(now)} ★` : 'Stopped!');
     $('next').classList.toggle('long', $('goal').textContent!.length > 12);
@@ -198,7 +199,7 @@ export class UI {
 
   place = (type: Piece, cx: number, cy: number) => {
     const g = this.game;
-    if (!g.hasLand(cx, cy)) return this.nope('You need to buy that land first');
+    if (!g.hasLand(cx, cy)) return this.nope(g.noLand);
     if (g.nodeAt(cx, cy)) return this.nope('That spot is full');
     const made = g.build(type, cx, cy);
     if (!made) return void this.lacks(type);
@@ -209,7 +210,7 @@ export class UI {
   };
 
   /** Says why a piece can't be put down, if it can't. */
-  private lacks(type: Piece): boolean {
+  protected lacks(type: Piece): boolean {
     const g = this.game;
     if (isSpecial(type)) {
       if (g.spare(type) > 0) return false;
@@ -221,7 +222,7 @@ export class UI {
     return true;
   }
 
-  private buildShelf() {
+  protected buildShelf() {
     for (const type of [...BASICS, ...SPECIALS]) {
       const d = NODES[type], root = el('button', isSpecial(type) ? 'card special' : 'card'), chip = el('div', 'chip', labelOf(type, this.game.up)), price = el('small');
       chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
@@ -256,7 +257,7 @@ export class UI {
     }
   }
 
-  private buildTree() {
+  protected buildTree() {
     const tree = $('tree'), top = el('div', 'top'), close = el('button', 'close', '✕');
     close.setAttribute('aria-label', 'Close upgrades');
     close.onclick = () => { tree.hidden = true; };
@@ -294,7 +295,7 @@ export class UI {
     }
   }
 
-  private buy(u: UpgradeDef): boolean {
+  protected buy(u: UpgradeDef): boolean {
     if (!this.game.buyUpgrade(u.id)) return false;
     this.toast(`${fullName(u)}!`, false, 1500); // the button says it too, and the next price is underneath
     sound.play('upgrade');
@@ -303,26 +304,26 @@ export class UI {
     return true;
   }
   /** Everything an upgrade changes hops. */
-  private cheer(u: UpgradeDef) {
+  protected cheer(u: UpgradeDef) {
     this.view.cheer((n: GNode) => (u.group === 'factory' ? !this.game.isFixed(n.id) : u.group === 'power' ? n.type === 'plant' : n.type === u.group || (n.type === 'box' && isBasic(u.group as Basic)))); // a box's number can change too
   }
 
   // ---- Achievements and the Shop ----
-  private openPage(id: Sheet) {
+  protected openPage(id: Sheet) {
     turnTo(id);
     $(id).scrollTop = 0; this.view.cancel(); this.view.select(null); this.tick();
   }
   /** The bar along the top of a full-screen page: its name, what there is to spend, and a way out. */
-  private top(page: string, title: string, purse: HTMLElement) {
+  protected top(page: string, title: string, purse: HTMLElement) {
     const top = el('div', 'top'), close = el('button', 'close', '✕');
     close.setAttribute('aria-label', 'Close');
     close.onclick = () => { $(page).hidden = true; };
     top.append(el('h2', '', title), purse, close);
     return top;
   }
-  private medalCount = el('div', 'purse');
-  private coinCount = el('div', 'purse');
-  private buildAwards() {
+  protected medalCount = el('div', 'purse');
+  protected coinCount = el('div', 'purse');
+  protected buildAwards() {
     const page = $('awards');
     page.replaceChildren(this.top('awards', '🏆 Awards', this.medalCount));
     for (const [id, p] of Object.entries(PAGES) as [Page, (typeof PAGES)[Page]][]) {
@@ -340,7 +341,7 @@ export class UI {
       this.tallies.set(id, head);
     }
   }
-  private buildShop() {
+  protected buildShop() {
     const page = $('shop');
     page.replaceChildren(this.top('shop', '🛒 Shop', this.coinCount), el('p', 'more', 'Awards, treasure chests and puzzle boxes give you coins to spend here!'));
     const list = (name: string, color: string, ids: string[]) => {
@@ -375,11 +376,11 @@ export class UI {
     page.append(this.unsold);
   }
   /** An object on a coloured plate. */
-  private plate(u: UpgradeDef) { const p = el('div', 'plate', u.icon); p.style.setProperty('--c', tint(u).color); return p; }
+  protected plate(u: UpgradeDef) { const p = el('div', 'plate', u.icon); p.style.setProperty('--c', tint(u).color); return p; }
   /** Everything found or bought that stays: objects, and special pieces. */
-  private owned() { const g = this.game; return THINGS.reduce((n, u) => n + g.up(u.id), g.found.length + g.bought.length); }
-  private thingCount = el('div', 'purse');
-  private buildThings() {
+  protected owned() { const g = this.game; return THINGS.reduce((n, u) => n + g.up(u.id), g.found.length + g.bought.length); }
+  protected thingCount = el('div', 'purse');
+  protected buildThings() {
     const page = $('things');
     page.replaceChildren(this.top('things', '🎒 Collection', this.thingCount));
     const list = (name: string, color: string) => {
@@ -399,14 +400,14 @@ export class UI {
       this.kept.set(type, { root, piece, about, have });
     }
   }
-  private thingsTick() {
+  protected thingsTick() {
     const g = this.game;
     put(this.thingCount, `${THINGS.filter(u => g.up(u.id)).length} of ${THINGS.length} objects`);
     for (const u of THINGS) {
-      const r = this.finds.get(u.id)!, n = g.up(u.id), known = n > 0 || !!u.coins; // the Shop shows what it has anyway
+      const r = this.finds.get(u.id)!, n = g.up(u.id), known = n > 0 || (!!u.coins && g.inShop(u.id)); // the Shop shows what it has anyway
       r.root.classList.toggle('lost', !n);
       put(r.ico, known ? u.icon : '?'); put(r.name, known ? u.name : '???');
-      put(r.about, n ? upgradeAbout(u, 0, g.up) : WHERE[placeOf(u)]);
+      put(r.about, n ? upgradeAbout(u, 0, g.up) : u.coins && !known ? 'It comes to the Shop later' : WHERE[placeOf(u)]);
       put(r.have, n && u.max > 1 ? `You have ${n} of ${u.max}` : '');
     }
     for (const [type, r] of this.kept) {
@@ -418,12 +419,12 @@ export class UI {
     }
   }
   /** Notice new medals. They wait for a short lull, so that several earned together share one dialog. */
-  private parade() {
+  protected parade() {
     const g = this.game;
     if (g.got.size > this.had.size) for (const a of ACHIEVEMENTS) if (g.got.has(a.id) && !this.had.has(a.id)) { this.had.add(a.id); this.medals.push(a); this.unseen++; this.lull = performance.now() + 1200; }
     if (!$('awards').hidden) this.medals = [];
   }
-  private medal(pile: Achievement[]) {
+  protected medal(pile: Achievement[]) {
     const one = pile.length === 1 ? pile[0] : null, coins = pile.reduce((n, a) => n + a.coins, 0), icon = el('div', 'chip found thing', one ? one.icon : '🏆');
     icon.style.setProperty('--c', '#f2a516'); icon.style.setProperty('--d', '#b87706');
     const list = el('div', 'medals'); for (const a of pile.slice(0, 5)) list.append(el('p', '', `${a.icon} ${a.name}`));
@@ -435,9 +436,9 @@ export class UI {
   }
   /** Keep both pages and their buttons up to date. */
   /** Medals earned since the list was last opened. */
-  private unseen = 0;
-  private unsold = el('p', 'more', '🧰 Find a special piece in a treasure chest, and you can buy more of it here!');
-  private awardsTick() {
+  protected unseen = 0;
+  protected unsold = el('p', 'more', '🧰 Find a special piece in a treasure chest, and you can buy more of it here!');
+  protected awardsTick() {
     const g = this.game, coins = g.coins;
     g.check();
     this.parade();
@@ -479,15 +480,15 @@ export class UI {
     if (openSheet() === 'things') this.thingsTick();
   }
 
-  private openTree() { this.openPage('tree'); }
+  protected openTree() { this.openPage('tree'); }
 
   /** What an upgrade is waiting for, besides money. */
-  private needs(u: UpgradeDef): string {
+  protected needs(u: UpgradeDef): string {
     const b = this.game.blocked(u);
     return b && b !== 'box' ? `Get your ${NODES[u.group as Basic].name}s to level ${b.level} first` : '';
   }
 
-  private wants = (n: GNode) => (n.rule ? RULES[n.rule].about : `exactly ${exact(n.want!)}`);
+  protected wants = (n: GNode) => (n.rule ? RULES[n.rule].about : `exactly ${exact(n.want!)}`);
   /** Tapping a building says what it wants. */
   inspect = (n: GNode) => {
     const g = this.game;
@@ -502,7 +503,7 @@ export class UI {
     this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Send it a number, ${fmt(plantNeed(d, g.up))} or bigger, to get ${g.plantGives(n)} ⚡`);
   };
 
-  private buildTools() {
+  protected buildTools() {
     const chosen = () => { const s = this.view.sel; return s?.kind === 'node' ? this.game.nodes.get(s.id) : undefined; };
     $('clearBtn').onclick = () => this.clear();
     $('turnBtn').onclick = () => { const n = chosen(); if (n && this.game.rotate(n.id)) { sound.play('turn'); this.view.kick(n.id, 3); this.tick(); } };
@@ -529,13 +530,13 @@ export class UI {
     addEventListener('keydown', e => { if (e.key === 'Escape' && !$<HTMLDialogElement>('dialog').open && !this.never()) turnTo(); });
   }
   /** Stop placing or carrying. */
-  private never() { this.dropDrag(); if (!this.view.cancel()) return false; sound.play('turn'); this.tick(); return true; }
-  private dropDrag: () => void = () => {};
+  protected never() { this.dropDrag(); if (!this.view.cancel()) return false; sound.play('turn'); this.tick(); return true; }
+  protected dropDrag: () => void = () => {};
 
   /** The right-hand edge of the free part of the screen: the big buttons stand in a column there, or in a row on a phone. */
-  private right() { const r = $('peers').getBoundingClientRect(); return r.width && r.left > innerWidth / 2 && innerWidth > 640 ? r.left : innerWidth; }
+  protected right() { const r = $('peers').getBoundingClientRect(); return r.width && r.left > innerWidth / 2 && innerWidth > 640 ? r.left : innerWidth; }
   /** Keep the big buttons beside whatever is chosen. */
-  private follow() {
+  protected follow() {
     const v = this.view, g = this.game, s = v.placing || v.carrying ? null : v.sel, at = v.spot(s), tools = $('tools');
     tools.hidden = !at;
     if (!s || !at) return;
@@ -552,12 +553,12 @@ export class UI {
   }
 
   /** What a piece does and where its numbers go in and out: above the card being placed, or out of the way of the chosen piece. */
-  private tip() {
+  protected tip() {
     const v = this.view, g = this.game, tip = $('tip'), card = v.placing, n = !card && !v.carrying && v.sel?.kind === 'node' ? g.nodes.get(v.sel.id) : undefined, type = card ?? n?.type as Piece | undefined;
     tip.hidden = !type;
     if (!type) return;
     put($('tipName'), NODES[type].name);
-    put($('tipAbout'), `${aboutOf(type, g.up)}${powerOf(type) ? `. Needs ${powerOf(type)} ⚡` : ''}`);
+    put($('tipAbout'), `${aboutOf(type, g.up)}${g.watts(type) ? `. Needs ${g.watts(type)} ⚡` : ''}`);
     put($('tipNow'), !n ? 'Tap a green square' : n.stuck ? (g.hole ? 'Caught in a black hole!' : 'Stuck in a loop!') : n.jam ? 'Jammed! It touches too many ways in or out' : n.type === 'pass' && !n.ins.length ? 'Put it between a way out and a way in' : n.made === null ? 'Waiting for a number' : `Making ${exact(n.made)} now`);
     v.preview($<HTMLCanvasElement>('tipPiece'), type, n?.rot, n);
     tip.classList.toggle('loose', !card);
@@ -579,11 +580,11 @@ export class UI {
   }
 
   /** How to get more power: the easiest Power Plant that isn't working yet. */
-  private feedMe(): string {
+  protected feedMe(): string {
     const g = this.game, off = [...g.nodes.values()].filter(n => n.type === 'plant' && !n.power).map(n => g.plantDistance(n));
     return off.length ? `Send ${fmt(plantNeed(Math.min(...off), g.up))} or more to a Power Plant to switch it on!` : 'Buy land with a big ⚡ to get a Power Plant!';
   }
-  private hint(): string {
+  protected hint(): string {
     const g = this.game;
     if (this.view.placing) return ''; // the card has its own tip
     if (g.hole) return 'A black hole! One Entangler is feeding another. Turn, move or remove a piece on the purple path to fix it';
@@ -649,6 +650,7 @@ export class UI {
 
     this.tip();
     $('clearBtn').classList.toggle('away', !g.pieces.length || !!this.view.sel || !!this.view.placing || !!this.view.carrying); // out of the way of a chosen piece, and of what is said about it
+    $('modeBtn').classList.toggle('away', !!this.view.sel || !!this.view.placing || this.view.carrying);
     document.documentElement.style.setProperty('--under', `${document.querySelector('header')!.getBoundingClientRect().bottom}px`); // clear of the panel, however tall it is
     for (const u of FOR_SALE) if (u.after && !this.seen.has(u.id) && g.onSale(u)) { this.seen.add(u.id); this.fresh.push(u); }
     while (this.known < g.won) this.won.push(TRACK[this.known++]);
@@ -671,9 +673,9 @@ export class UI {
     }
   }
 
-  private reached = (what: string) => `🎉 You made a ${what} in one ⏱!`.replace(/a (?=[aeiou])/, 'an ');
+  protected reached = (what: string) => `🎉 You made a ${what} in one ⏱!`.replace(/a (?=[aeiou])/, 'an ');
   /** A new era: colours melt, a whoosh builds, then the new track drops with a party. */
-  private advance(era: number, name: string) {
+  protected advance(era: number, name: string) {
     this.era = era;
     this.quiet = performance.now() + 4500;
     this.view.paint.go(era); this.view.eraNow = era;
@@ -687,7 +689,7 @@ export class UI {
   }
 
   // ---- Dialogs ----
-  private win() {
+  protected win() {
     sound.play('win');
     const cup = el('div', 'cup', '🏆'), who = this.game.owner || 'You';
     const d = this.open(cup, el('h2', 'winner', `${who} beat the game!`), el('p', 'digits', 'You made a GOOGOLPLEX!'),
@@ -698,14 +700,14 @@ export class UI {
     burst(cup, 30, 260);
     const more = setInterval(() => { burst(cup, 18, 240); this.view.party(true); }, 1600);
   }
-  private open(...kids: (HTMLElement | string)[]) {
+  protected open(...kids: (HTMLElement | string)[]) {
     const d = $<HTMLDialogElement>('dialog');
     d.oncancel = null;
     d.replaceChildren(...kids);
     if (!d.open) d.showModal();
     return d;
   }
-  private row(...buttons: [string, (b: HTMLElement) => void, string?][]) {
+  protected row(...buttons: [string, (b: HTMLElement) => void, string?][]) {
     const r = el('div', 'row');
     for (const [text, go, cls] of buttons) { const b = el('button', cls ?? 'big', text); b.onclick = () => go(b); r.append(b); }
     return r;
@@ -724,9 +726,9 @@ export class UI {
     el('p', '', `It worked at ${+(100 * awayShare(this.game.up) * (this.game.up('away.bear') ? 2 : 1)).toFixed(1)}% while you were away.${this.game.canSeeUpgrade('away') ? ' Night shift 🌙 in Upgrades makes it work harder!' : ''}`), this.row(['Yay!', () => d.close(), 'buy'])); }
 
   /** A dialog that opens by itself ignores taps at first, so busy fingers don't answer it by accident. */
-  private settle(d: HTMLElement) { d.style.pointerEvents = 'none'; setTimeout(() => { d.style.pointerEvents = ''; }, 500); }
+  protected settle(d: HTMLElement) { d.style.pointerEvents = 'none'; setTimeout(() => { d.style.pointerEvents = ''; }, 500); }
   /** Something wished for can be bought now. */
-  private offer(u: UpgradeDef) {
+  protected offer(u: UpgradeDef) {
     const g = this.game, { levels, cost } = g.offer(u), icon = el('div', 'chip found', u.icon), d = isBasic(u.group as Basic) ? NODES[u.group as Basic] : NODES.exit;
     icon.style.setProperty('--c', d.color); icon.style.setProperty('--d', d.dark);
     this.asked.add(u.id);
@@ -737,7 +739,7 @@ export class UI {
   }
 
   /** A new upgrade goes on sale, or a few that come together. */
-  private sale(...all: UpgradeDef[]) {
+  protected sale(...all: UpgradeDef[]) {
     const u = all[0], names = all.map(x => `${NODES[x.group as Basic]?.name}s`).join(' and ');
     const g = this.game, icon = el('div', 'chip found', u.icon), d = isBasic(u.group as Basic) ? NODES[u.group as Basic] : NODES.exit;
     icon.style.setProperty('--c', d.color); icon.style.setProperty('--d', d.dark);
@@ -748,7 +750,7 @@ export class UI {
   }
 
   /** A new kind of piece, won for good. */
-  private prize(type: Basic) {
+  protected prize(type: Basic) {
     const d = NODES[type], chip = el('div', 'chip found', labelOf(type, this.game.up)), card = this.cards.get(type)!.root;
     chip.style.setProperty('--c', d.color); chip.style.setProperty('--d', d.dark);
     const box = this.open(el('h2', '', `New piece: ${d.name}!`), chip, el('p', '', aboutOf(type, this.game.up) + (powerOf(type) ? `. Needs ${powerOf(type)} ⚡ from a Power Plant` : '')),
@@ -759,7 +761,7 @@ export class UI {
   }
 
   /** Three knocks open the chest. */
-  private treasure(prize: Prize) {
+  protected treasure(prize: Prize) {
     const chest = el('button', 'chestBtn'); chest.innerHTML = CHEST; chest.setAttribute('aria-label', 'Open the chest');
     const show = () => this.reveal(prize);
     let knocks = 0;
@@ -773,7 +775,7 @@ export class UI {
   /** A box on the floor burst open. Its prize is shown as soon as nobody is in the middle of something. */
   opened = (prize: Prize) => { this.prizes.push(prize); };
   /** Shows what was in a chest or box. */
-  private reveal(prize: Prize) {
+  protected reveal(prize: Prize) {
     if ('piece' in prize) return this.prize(prize.piece);
     if (!('upgrade' in prize || 'special' in prize)) {
       const pile = el('div', 'chip found thing', '◉');
@@ -793,20 +795,20 @@ export class UI {
     burst(chip, 26, 210);
   }
 
-  private digits() {
+  protected digits() {
     const g = this.game, n = digits(g.total);
     const d = this.open(el('h2', '', fmt(g.total)), el('p', 'digits', isBig(g.total) ? 'Too many digits to show!' : commas(g.total)),
       el('p', '', `${isBig(g.total) ? 'About ' : ''}${fmt(n)} digit${n === 1n ? '' : 's'}`),
       el('p', '', `Most in one ⏱: ${fmt(g.best)} ★`), this.row(['OK', () => d.close(), 'buy']));
   }
 
-  private toggle(what: 'music' | 'effects'): [string, (b: HTMLElement) => void] {
+  protected toggle(what: 'music' | 'effects'): [string, (b: HTMLElement) => void] {
     const say = () => `${what === 'music' ? '🎵 Music' : '🔔 Sounds'}: ${sound[what] ? 'on' : 'off'}`;
     return [say(), b => { sound.set(what, !sound[what]); put(b, say()); this.speaker(); }];
   }
 
-  private menu() {
-    const box = el('textarea'); box.value = btoa(encodeURIComponent(toText(this.game)));
+  protected menu() {
+    const box = el('textarea'); box.value = btoa(encodeURIComponent(JSON.stringify({ ...JSON.parse(toText(this.game)), puzzles: { ...writeProgress(loadProgress()), layouts: {} } }))); // puzzles solved are kept safe too
     box.setAttribute('aria-label', 'Save code');
     const d = this.open(el('h2', '', 'Menu'),
       this.row(['Keep playing', () => d.close(), 'buy'], ['Find my factory', () => { this.view.fit(); d.close(); }], ['Change name', () => this.askName(() => {})]),
@@ -815,20 +817,20 @@ export class UI {
       this.row(
         ['Copy code', () => this.copy(box)],
         ['Load code', () => {
-          let g: Game;
-          try { g = fromText(decodeURIComponent(atob(box.value.trim()))).game; } catch { return void d.append(el('p', '', 'That code did not work. Nothing was changed.')); }
-          this.confirm("Replace this factory with the one in the code? You can't undo this.", () => this.replace(g));
+          let g: Game, solved: Set<number>;
+          try { const text = decodeURIComponent(atob(box.value.trim())); g = fromText(text).game; solved = readProgress(JSON.parse(text).puzzles).solved; } catch { return void d.append(el('p', '', 'That code did not work. Nothing was changed.')); }
+          this.confirm("Replace this factory with the one in the code? You can't undo this.", () => { const p = loadProgress(); solved.forEach(n => p.solved.add(n)); storeProgress(p); this.replace(g); });
         }],
         ['Start over', () => this.confirm("Erase this factory and start again? You can't undo this.", () => this.replace(null)), 'del'],
       ),
       el('h3', '', 'For grown-ups: playtesting'), this.row(['✉️ Send playtest log', () => this.sendLog()]));
   }
-  private copy(box: HTMLTextAreaElement) {
+  protected copy(box: HTMLTextAreaElement) {
     box.select();
     navigator.clipboard?.writeText(box.value).then(() => this.toast('Copied'), () => document.execCommand('copy')) ?? document.execCommand('copy');
   }
   /** Nothing leaves the device unless a grown-up presses send in their own mail app. */
-  private sendLog() {
+  protected sendLog() {
     const box = el('textarea'), text = this.log.text(this.game), { url, whole } = mailLink(text);
     box.value = text; box.readOnly = true; box.setAttribute('aria-label', 'Playtest log');
     const d = this.open(el('h2', '', 'Send a playtest log'),
@@ -838,7 +840,7 @@ export class UI {
       ...(whole ? [] : [el('p', '', 'This log is too long to fill in for you. The button copies it, so you can paste it into the email.')]),
       this.row(['✉️ Open email', () => { if (!whole) this.copy(box); location.href = url; }, 'buy'], ['Copy log', () => this.copy(box)], ['Close', () => d.close()]));
   }
-  private clear() {
+  protected clear() {
     const all = this.game.pieces, back = all.reduce((sum, n) => add(sum, n.spent), 0n as Num);
     this.confirm(`Take ${all.length === 1 ? 'your piece' : `all ${all.length} pieces`} off the floor?${back ? ` You get ${fmt(back)} ★ back.` : ''}`, () => {
       $<HTMLDialogElement>('dialog').close();
@@ -848,7 +850,7 @@ export class UI {
       this.toast(back ? `All clear! You got ${fmt(back)} ★ back` : 'All clear!');
     });
   }
-  private confirm(q: string, yes: () => void) {
+  protected confirm(q: string, yes: () => void) {
     const d = this.open(el('h2', '', q), this.row(['No, keep it', () => d.close(), 'buy'], ['Yes', yes, 'del']));
   }
 }

@@ -1,5 +1,5 @@
 // Draws the factory floor and turns touches into moves, turns and taps.
-import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, RULES } from './defs';
+import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, RULES, Wish } from './defs';
 import { GameEvent, Game, GNode, Prize } from './game';
 import { ERAS, Painter } from './eras';
 import { Num, cmp, commas, gte, short, sub, mul } from './num';
@@ -22,7 +22,10 @@ export interface ViewHooks {
 /** A puzzle number with every digit, unless it is too long to read. */
 export const exact = (v: Num) => (typeof v === 'bigint' && v < 10n ** 24n ? commas(v) : short(v));
 /** What is wrong with a number that didn't open a box. */
-export const wrongText = (n: GNode, got: Num, want = n.want!) => (n.rule ? RULES[n.rule].wrong : cmp(got, want) > 0 ? `${exact(sub(got, want))} too many` : `${exact(sub(want, got))} more!`);
+export const wrongText = (n: GNode, got: Num, want = n.least ?? n.want!) => (n.rule && !RULES[n.rule].ok(got) ? RULES[n.rule].wrong : cmp(got, want) > 0 ? `${exact(sub(got, want))} too many` : `${exact(sub(want, got))} more!`);
+
+/** What a box wants, short enough for its sign. */
+export const signOf = (n: Wish) => (n.rule ? `${RULES[n.rule].label}${n.least === undefined ? '' : ` ${exact(n.least)}+`}` : n.least !== undefined ? `${exact(n.least)}+` : exact(n.want!));
 
 export const CELL = 112;
 const SIZE = 88, TAP = 9;
@@ -91,6 +94,13 @@ export class View {
   onBank: () => void = () => {};
   private ctx: CanvasRenderingContext2D;
 
+  /** Show another floor, with nothing left over from the last one. */
+  show(game: Game) {
+    this.game = game; this.sel = this.placing = this.ghost = this.goal = null; this.mode = { m: 'none' }; this.fingers.clear();
+    this.puffs = []; this.soon = []; this.bursting = []; this.rings = []; this.flyers = []; this.bodies.clear(); this.lit.clear(); this.wasHole = game.hole; this.wasRunning = game.running;
+    this.fit(true);
+  }
+
   constructor(private cv: HTMLCanvasElement, public game: Game, private hooks: ViewHooks, era: number) {
     this.paint = new Painter(era);
     this.ctx = cv.getContext('2d')!;
@@ -112,13 +122,7 @@ export class View {
   }
   /** Show all owned land, and enough of the land around it to see what is there. */
   fit(now = false) {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const c of this.game.chunks) {
-      const [x, y] = c.split(',').map(Number);
-      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + 1); y1 = Math.max(y1, y + 1);
-    }
-    x0 -= 0.75; y0 -= 0.75; x1 += 0.75; y1 += 0.75;
-    const size = CHUNK * CELL;
+    const [x0, y0, x1, y1] = this.game.bounds(), size = CELL;
     // Keep clear of what is around the edge. The big buttons stand on the right, or on a phone in a row under the floor. On its side, a phone has the score on the left. A big screen has it in the top middle.
     const [left, right, top, low] = this.w <= 640 ? [0, 0, 105, 160] : this.h <= 480 ? [370, 110, 10, 95] : [0, 150, this.w >= 900 ? 205 : 100, 100];
     const z = this.clampZoom(Math.min((this.w - 40 - left - right) / ((x1 - x0) * size), (this.h - top - low) / ((y1 - y0) * size), 1.5));
@@ -203,7 +207,7 @@ export class View {
     const other = this.game.nodeAt(c.cx, c.cy), b = this.bodies.get(n.id);
     if (b) Object.assign(b, this.world({ x: e.clientX, y: e.clientY })); // slides into place from the pointer
     if (this.game.move(n.id, c.cx, c.cy)) { this.sel = { kind: 'node', id: n.id }; this.hooks.selected(); this.thump(n.id, other ? 'swap' : 'place'); }
-    else this.hooks.toast(this.game.hasLand(c.cx, c.cy) ? 'That building stays here' : 'You need to buy that land first');
+    else this.hooks.toast(this.game.hasLand(c.cx, c.cy) ? 'That building stays here' : this.game.noLand);
   }
 
   private tap(cx: number, cy: number) {
@@ -282,7 +286,7 @@ export class View {
   /** What happened since last time: a pulse runs through the pieces, from the makers to the Exit. */
   takeEvents() {
     const g = this.game, all = g.events.splice(0), events = all.filter((e): e is Exclude<GameEvent, { kind: 'hole' }> => e.kind !== 'hole');
-    if (events.length < all.length) this.wait(1.6, () => this.hooks.opened({ upgrade: 'hole' })); // watch it first
+    if (all.some(e => e.kind === 'hole')) this.wait(1.6, () => this.hooks.opened({ upgrade: 'hole' })); // watch it first
     if (events.length) {
       const from = new Map<number, GNode[]>(), deep = new Map<number, number>();
       for (const n of g.nodes.values()) for (const f of n.feeds) if (f !== null) from.set(f, [...(from.get(f) ?? []), n]);
@@ -306,6 +310,7 @@ export class View {
         });
       }
       for (const e of events) {
+        if (e.kind === 'beat') continue; // only for the pieces to move to
         if (e.kind === 'open') { this.bursting.push({ p: center(e.cx, e.cy), age: 0, prize: e.prize }); sound.play('knock'); continue; }
         const n = g.nodes.get(e.node);
         if (!n || this.puffs.length > 60) continue;
@@ -479,9 +484,11 @@ export class View {
     const aim = this.ghost ? cellAt(this.world(this.ghost)) : held ? cellAt(this.world(held.at)) : null;
     for (const key of g.chunks) {
       const [x, y] = key.split(',').map(Number), age = this.clock - (this.born.get(key) ?? -9);
-      if (age > 0.5) { c.fillStyle = k.floor; c.fillRect(x * size, y * size, size, size); }
+      const whole = g.wholeLand;
+      if (age > 0.5 && whole) { c.fillStyle = k.floor; c.fillRect(x * size, y * size, size, size); }
       for (let i = 0; i < CHUNK * CHUNK; i++) {
         const cx = x * CHUNK + (i % CHUNK), cy = y * CHUNK + Math.floor(i / CHUNK), q = center(cx, cy);
+        if (!whole) { if (!g.hasLand(cx, cy)) continue; c.fillStyle = k.floor; c.fillRect(q.x - CELL / 2 - 0.5, q.y - CELL / 2 - 0.5, CELL + 1, CELL + 1); }
         const open = (this.placing || held) && g.isFree(cx, cy), t = CALM ? 1 : Math.max(0, Math.min(1, (age - i * 0.05) / 0.28));
         const s = t < 1 ? 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2 : 1; // overshoots a little, then settles
         const half = ((CELL - 6) / 2) * Math.max(0, s) - (open ? 3 + 3 * Math.sin(this.clock * 6 + cx + cy) : 0);
@@ -496,7 +503,7 @@ export class View {
     }
 
     const all = [...g.nodes.values()].filter(n => n.id !== held?.id);
-    for (const n of all) if (n.type === 'exit') this.timer(n);
+    for (const n of all) if (n.type === g.heart) this.timer(n);
     this.bonds(all.filter(n => n.type === 'entangler'));
     for (const n of all) this.links(n, false);
     for (const n of all) this.node(n);
@@ -691,10 +698,10 @@ export class View {
   }
   /** The number a box wants, always in full, on a sign wide enough for it. */
   private plate(n: GNode) {
-    const c = this.ctx, b = this.bodies.get(n.id)!, t = n.rule ? RULES[n.rule].label : exact(n.want!), size = t.length < 6 ? 24 : t.length > 9 && n.rule ? 16 : 20;
+    const c = this.ctx, b = this.bodies.get(n.id)!, t = signOf(n), size = t.length < 6 ? 24 : t.length > 9 && n.rule ? 16 : 20;
     const w = Math.max(56, Math.min(CELL * 2.4, t.length * size * 0.62 + 22)), h = size * 1.3, y = b.y + 9; // clear of the ways in
-    this.box(b.x - w / 2, y - h / 2, w, h, 10); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
-    this.text(t, b.x, y + 1, size, NODES.box.dark, w - 12);
+    this.box(b.x - w / 2, y - h / 2, w, h, 10); c.fillStyle = n.trick ? '#1f8f5f' : '#fff'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
+    this.text(t, b.x, y + 1, size, n.trick ? '#fff' : NODES.box.dark, w - 12);
   }
   private padlock(x: number, y: number, s: number) {
     const c = this.ctx;

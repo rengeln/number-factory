@@ -1,7 +1,7 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
-  Basic, CHUNK, COINS, E, S, Feature, THINGS, MIDDLE, N, NODES, NodeType, RULES, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
-  BOX_COINS, awayShare, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, puzzleAt, puzzleNumber, pulseSeconds,
+  Basic, CHUNK, COINS, E, S, Feature, THINGS, MIDDLE, N, NODES, NodeType, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
+  BOX_COINS, awayShare, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, opens, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
 import { Num, add, cmp, div, gt, gte, mul, sub } from './num';
@@ -41,6 +41,8 @@ export interface GNode {
   rule?: Rule;
   recipe?: string;
   want?: Num;
+  /** Puzzle Mode: it must be at least this. */
+  least?: Num;
   tried?: Num;
 }
 /** What came out of a box: an upgrade's id, or a special piece. */
@@ -50,6 +52,7 @@ export type GameEvent =
   | { kind: 'trick'; node: number; text: string }
   | { kind: 'critical'; node: number; nth: number; of: number }
   | { kind: 'hole' }
+  | { kind: 'beat' }
   | { kind: 'wrong'; node: number; val: Num }
   | { kind: 'open'; cx: number; cy: number; prize: Prize };
 
@@ -154,12 +157,28 @@ export class Game {
 
   /** Power a plant gives, or would if it got enough. However many Superchargers feed it, it only doubles once. */
   plantGives(n: GNode) { return plantPower(this.plantDistance(n), this.up) * (n.boost ? 2 : 1); }
+  /** Power a piece needs. */
+  watts(type: NodeType) { return powerOf(type); }
+  /** Land comes in whole pieces, 3 squares wide. */
+  wholeLand = true;
+  /** The building in the middle of it all, with the ⏱ round it. */
+  heart: NodeType = 'exit';
+  /** Why a piece can't go somewhere that isn't land. */
+  noLand = 'You need to buy that land first';
+  /** The corners of everything to show, in squares, with some room around it. */
+  bounds(): [number, number, number, number] {
+    const at = [...this.chunks].map(c => c.split(',').map(Number)), xs = at.map(c => c[0]), ys = at.map(c => c[1]);
+    return [Math.min(...xs) - 0.75, Math.min(...ys) - 0.75, Math.max(...xs) + 1.75, Math.max(...ys) + 1.75].map(v => v * CHUNK) as [number, number, number, number];
+  }
   /** Not enough power. */
   get short() { return this.demand > this.supply; }
 
+  /** Making a black hole changes Entanglers for good. */
+  protected keepsHoles = true;
+
   // ---- Special pieces ----
   /** Special pieces found but not on the floor. */
-  spare(type: Special) { return [...this.found, ...this.bought].filter(t => t === type).length - this.count(type); }
+  spare(type: NodeType) { return [...this.found, ...this.bought].filter(t => t === type).length - this.count(type); }
 
   // ---- Achievements and the Shop ----
   private note(id: string) { this.stats[id] = (this.stats[id] ?? 0) + 1; }
@@ -172,8 +191,12 @@ export class Game {
   }
   /** Coins for a special piece or an object. */
   shopPrice(id: string) { return isSpecial(id as NodeType) ? COINS[id as Special] * (1 + this.bought.filter(t => t === id).length / packOf(id as Special)) : THINGS.find(u => u.id === id)!.coins!; }
-  /** A special piece is only for sale once a chest has held one. */
-  inShop(id: string) { return !isSpecial(id as NodeType) || this.isUnlocked(id as NodeType); }
+  /** A special piece is only for sale once a chest has held one, and some objects only later in the game. Whatever was bought stays on show. */
+  inShop(id: string) {
+    if (isSpecial(id as NodeType)) return this.isUnlocked(id as NodeType);
+    const later = THINGS.find(u => u.id === id)?.later;
+    return !later || this.up(id) > 0 || this.isUnlocked(later);
+  }
   /** Every special piece can be bought again and again, but objects from the Shop only once. */
   canShop(id: string) { return this.inShop(id) && this.coins >= this.shopPrice(id) && !this.up(id); }
   /** Coins never come back. */
@@ -335,7 +358,7 @@ export class Game {
   private tryBoxes() {
     for (const n of [...this.nodes.values()]) {
       if (n.type !== 'box') continue;
-      if (!(n.rule ? RULES[n.rule].ok(n.made!) : cmp(n.made!, n.want!) === 0)) {
+      if (!opens(n, n.made!)) {
         if (n.made && (n.tried === undefined || cmp(n.made, n.tried) !== 0)) this.events.push({ kind: 'wrong', node: n.id, val: n.made });
         n.tried = n.made!;
         continue;
@@ -418,7 +441,7 @@ export class Game {
         n.power = gte(n.made!, plantNeed(d, this.up)) ? this.plantGives(n) : 0;
         this.supply += n.power;
         if (n.power) this.working++;
-      } else this.demand += n.power = powerOf(n.type); // needed even while waiting for numbers
+      } else this.demand += n.power = this.watts(n.type); // needed even while waiting for numbers
     }
     // Back from each building to everything that helps feed it. A piece still waiting for a number passes nothing on.
     const ahead = [...this.nodes.values()].filter(fixed);
@@ -428,7 +451,7 @@ export class Game {
       n.ins.forEach((_, port) => { const s = source.get(`${n!.id}.${port}`); if (s && s.made !== null) use(s); });
     }
     this.running = !this.hole && !this.loop && !this.short;
-    if (this.hole && !this.up('hole')) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is kept, and from then on Entanglers multiply
+    if (this.hole && !this.up('hole') && this.keepsHoles) { this.ups.hole = 1; this.events.push({ kind: 'hole' }); } // the first one is kept, and from then on Entanglers multiply
   }
 
   /** Works out which way every Pass-Thru goes. It needs exactly one way out and one way in next to it. Several in a row are one pipe, and one bad join jams all of it. */

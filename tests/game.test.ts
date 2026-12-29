@@ -504,7 +504,7 @@ test('boxes that want a kind of number can always be opened, whatever level piec
     for (const round of [0, 1, 2, 3, 5]) for (let gen = 1; gen <= 15; gen++) for (let inc = 1; inc <= 15; inc++) for (let st = 2; st <= 10; st++) {
       const ups: Record<string, number> = { ...ways, 'generator.val': gen - 1, 'inc.val': inc - 1, 'stacker.val': st - 2, 'round.val': round }, up = (id: string) => ups[id] ?? 0;
       const made = pool.map(r => puzzleNumber(r, up));
-      for (const rule of Object.keys(RULES) as Rule[]) {
+      for (const rule of ['prime', 'square', 'triangle'] as Rule[]) {
         if (rule === 'prime' && primeBlock(up)) { if (made.some(isPrime)) stuck.add(`wrongly blocked ${gen} ${inc} ${st} ${round}`); continue; }
         if (!made.some(RULES[rule].ok)) stuck.add(`${name}: ${rule} ${gen} ${inc} ${st} ${round}`);
       }
@@ -882,6 +882,14 @@ test('the Shop sells each object once, and chests never hold them', () => {
   for (const u of THINGS) if (u.coins) expect(CHEST_PRIZES).not.toContain(u.id);
   expect(fromText(toText(g)).game.up('pulse.shoes')).toBe(1);
   expect(g.canBuy('pulse.shoes')).toBe(false); // not for stars
+});
+test('the Golden compass comes to the Shop with the Multiplier, and whoever has it keeps it', () => {
+  const g = Game.fresh(3); g.got = new Set(ACHIEVEMENTS.map(a => a.id));
+  g.won = winsFor('multiplier') - 1; expect([g.inShop('land.map'), g.shop('land.map'), g.spent]).toEqual([false, false, 0]);
+  expect(THINGS.filter(u => u.coins && !g.inShop(u.id)).map(u => u.id)).toEqual(['land.map']);
+  g.won++; expect([g.inShop('land.map'), g.shop('land.map'), g.up('land.map')]).toEqual([true, true, 1]);
+  const early = Game.fresh(1); early.ups = { 'land.map': 1 };
+  const back = fromText(toText(early)).game; expect([back.up('land.map'), back.inShop('land.map'), back.chunkPrice(1, 0)]).toEqual([1, true, 2n]);
 });
 test('whatever order things used to be won in, nobody loses a piece or upgrade', () => {
   const orders: Record<number, string> = {

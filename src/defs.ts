@@ -3,6 +3,8 @@ import { Num, add, cmp, concat, div, fmt, gt, gte, isBig, isPrime, isSquare, mir
 
 export type Basic = 'generator' | 'inc' | 'pass' | 'adder' | 'stacker' | 'round' | 'splitter' | 'multiplier' | 'expander' | 'expo';
 export type Special = 'prime' | 'concat' | 'mirror' | 'copier' | 'seven' | 'square' | 'entangler' | 'charger';
+/** Anything that can be placed. */
+export type Piece = Basic | Special;
 /** The Exit, Power Plants and puzzle boxes are part of the land. */
 export type NodeType = Basic | Special | 'exit' | 'plant' | 'box';
 /** How many times an upgrade has been bought. */
@@ -313,12 +315,16 @@ export const COINS: Record<Special, number> = { seven: 4, copier: 6, square: 8, 
 
 // ---- Puzzle boxes ----
 /** Boxes that take any number of the right kind. */
-export type Rule = 'prime' | 'square' | 'triangle';
+export type Rule = 'prime' | 'square' | 'triangle' | 'palindrome';
 export const RULES: Record<Rule, { label: string; about: string; wrong: string; ok: (n: Num) => boolean }> = {
   prime: { label: 'Prime', about: 'a prime number, like 7 or 13', wrong: 'Not prime', ok: isPrime },
   square: { label: 'Square', about: 'a square number, like 4 or 25', wrong: 'Not square', ok: n => gte(n, 4n) && isSquare(n) },
   triangle: { label: 'Triangle', about: 'a triangle number from 10 up, like 15 or 21', wrong: 'Not a triangle', ok: n => gte(n, 10n) && isSquare(add(mul(n, 8n), 1n)) },
+  palindrome: { label: 'Palindrome', about: 'a palindrome: the same forwards and backwards, like 33 or 121', wrong: 'Not a palindrome', ok: n => gte(n, 11n) && cmp(mirror(n), n) === 0 }, // only in Puzzle Mode
 };
+/** What a box wants: a kind of number, at least so much, both, or one exact number. */
+export interface Wish { rule?: Rule; least?: Num; want?: Num }
+export const opens = (w: Wish, n: Num) => (w.rule || w.least !== undefined ? (!w.rule || RULES[w.rule].ok(n)) && gte(n, w.least ?? 0n) : cmp(n, w.want!) === 0);
 /**
  * Boxes that want one exact number. Each is one way to make it: Generator, Incrementer, Stacker, Round Up, Expander, Adder, Multiplier, in the
  * order numbers flow. An Adder or Multiplier takes the last two numbers made. Whatever is left over goes in by different sides.
@@ -385,6 +391,8 @@ export interface UpgradeDef {
   boxed?: boolean;
   /** Its price in the Shop. Only things that are never in a chest or box have one. */
   coins?: number;
+  /** The Shop doesn't have it until this piece is won. */
+  later?: Basic;
   /** Not in any chest, box or the Shop: something has to happen on the floor. */
   secret?: boolean;
 }
@@ -401,7 +409,7 @@ const cheap = (t: (typeof LEVELED)[number]): UpgradeDef =>
   ({ id: `${t}.cheap`, group: t, icon: '🏷️', name: `Cheaper ${NODES[t].name}s`, about: (l, _, own) => `${NODES[t].name}s cost ${less(own, l)}`, max: Infinity, price: endless(3.4, 0.7), level: l => l + 3 });
 const free = () => 0n;
 /** Something for the Collection. It changes one kind of piece, all Power Plants or the whole factory. */
-const thing = (id: string, group: Group, icon: string, name: string, about: string, more: { max?: number; coins?: number; secret?: boolean } = {}): UpgradeDef =>
+const thing = (id: string, group: Group, icon: string, name: string, about: string, more: { max?: number; coins?: number; later?: Basic; secret?: boolean } = {}): UpgradeDef =>
   ({ id, group, icon, name, about, max: 1, price: free, boxed: true, ...more });
 
 export const UPGRADES: UpgradeDef[] = [
@@ -449,7 +457,7 @@ export const UPGRADES: UpgradeDef[] = [
   thing('away.bear', 'factory', '🧸', 'Sleepy bear', 'Your factory makes 2 times as much while you are away', { coins: 6 }),
   thing('crit.clover', 'factory', '🍀', 'Four-leaf clover', '5% more chance of a critical each ⏱', { coins: 8 }),
   thing('pulse.shoes', 'factory', '👟', 'Speedy shoes', 'Each ⏱ takes 10% less time', { coins: 10 }),
-  thing('land.map', 'factory', '🧭', 'Golden compass', 'New land costs 10 times less', { coins: 10 }),
+  thing('land.map', 'factory', '🧭', 'Golden compass', 'New land costs 10 times less', { coins: 10, later: 'multiplier' }),
   thing('crit.gloves', 'factory', '🥊', 'Boxing gloves', 'Criticals hit harder: they fire 3 more ⏱', { coins: 12 }),
   thing('prime.more', 'prime', '👑', 'Prime crown', 'Prime Engines make primes 100 times bigger, instead of 10', { coins: 12 }),
   thing('square.more', 'square', '🧇', 'Perfect waffle', 'Square Engines make squares 100 times bigger, instead of 25', { coins: 12 }),
