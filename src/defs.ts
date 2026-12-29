@@ -1,5 +1,5 @@
 // The pieces, the upgrade tree, the land, and every tunable number in the game.
-import { Num, add, cmp, concat, div, fmt, gt, gte, isBig, isPrime, isSquare, mirror, mul, num, pow, pow10, short, tower } from './num';
+import { Num, add, cmp, commas, concat, div, fmt, gt, gte, isBig, isPrime, isSquare, mirror, mul, num, pow, pow10, short, sub, tower } from './num';
 
 export type Basic = 'generator' | 'inc' | 'pass' | 'adder' | 'stacker' | 'round' | 'splitter' | 'multiplier' | 'expander' | 'expo';
 export type Special = 'prime' | 'concat' | 'mirror' | 'copier' | 'seven' | 'square' | 'entangler' | 'charger';
@@ -322,9 +322,35 @@ export const RULES: Record<Rule, { label: string; about: string; wrong: string; 
   triangle: { label: 'Triangle', about: 'a triangle number from 10 up, like 15 or 21', wrong: 'Not a triangle', ok: n => gte(n, 10n) && isSquare(add(mul(n, 8n), 1n)) },
   palindrome: { label: 'Palindrome', about: 'a palindrome: the same forwards and backwards, like 33 or 121', wrong: 'Not a palindrome', ok: n => gte(n, 11n) && cmp(mirror(n), n) === 0 }, // only in Puzzle Mode
 };
-/** What a box wants: a kind of number, at least so much, both, or one exact number. */
-export interface Wish { rule?: Rule; least?: Num; want?: Num }
-export const opens = (w: Wish, n: Num) => (w.rule || w.least !== undefined ? (!w.rule || RULES[w.rule].ok(n)) && gte(n, w.least ?? 0n) : cmp(n, w.want!) === 0);
+/** What a box wants: a kind of number, at least so much, both, one exact number, or anything from `least` to `most`. */
+export interface Wish { rule?: Rule; least?: Num; most?: Num; want?: Num }
+/**
+ * What a recipe's box asks for. From 10,000 up the floor only shows the first few digits, so nobody could tell a right number from one a little
+ * off. Those boxes take anything with the same first two digits: 20.2No is wanted as "between 20 and 21No".
+ */
+export function wanted(n: Num): Wish {
+  if (!gte(n, 10_000n)) return { want: n, least: undefined, most: undefined };
+  if (isBig(n)) return { want: n, least: n, most: n }; // too big for digits: anything that looks the same will do
+  const unit = 10n ** BigInt(n.toString().length - 2), least = (n / unit) * unit;
+  return { want: n, least, most: least + unit };
+}
+const alike = (a: Num, b: Num) => short(a) === short(b);
+/** "20" and "21No", for a box that takes a range. */
+export function ends(w: Wish): [string, string] {
+  const [a, b] = [short(w.least!), short(w.most!)], cut = (s: string) => /^([\d.,]+)(.*)$/.exec(s), [x, y] = [cut(a), cut(b)];
+  return [x && y && x[2] === y[2] ? x[1] : a, b];
+}
+/** A box that takes a range, in words. */
+export const rangeText = (w: Wish) => (alike(w.least!, w.most!) ? `about ${short(w.most!)}` : `between ${ends(w).join(' and ')}`);
+export const opens = (w: Wish, n: Num) => (w.most !== undefined ? (gte(n, w.least!) && gte(w.most, n)) || alike(n, w.least!) || alike(n, w.most) // whatever looks right is right
+  : w.rule || w.least !== undefined ? (!w.rule || RULES[w.rule].ok(n)) && gte(n, w.least ?? 0n) : cmp(n, w.want!) === 0 || (gte(n, 10n ** 24n) && alike(n, w.want!)));
+/** A puzzle number with every digit, unless it is too long to read. */
+export const exact = (v: Num) => (typeof v === 'bigint' && v < 10n ** 24n ? commas(v) : short(v));
+/** What is wrong with a number that didn't open a box. */
+export const wrongText = (n: Wish, got: Num, want = (n.most !== undefined && cmp(got, n.most) > 0 ? n.most : n.least) ?? n.want!, say = n.most !== undefined ? short : exact) => (n.rule && !RULES[n.rule].ok(got) ? RULES[n.rule].wrong : cmp(got, want) > 0 ? `${say(sub(got, want))} too many` : `${say(sub(want, got))} more!`);
+
+/** What a box wants, short enough for its sign. */
+export const signOf = (n: Wish) => (n.most !== undefined ? (ends(n)[1] === short(n.least!) ? short(n.most) : ends(n).join('–')) : n.rule ? `${RULES[n.rule].label}${n.least === undefined ? '' : ` ${exact(n.least)}+`}` : n.least !== undefined ? `${exact(n.least)}+` : exact(n.want!));
 /**
  * Boxes that want one exact number. Each is one way to make it: Generator, Incrementer, Stacker, Round Up, Expander, Adder, Multiplier, in the
  * order numbers flow. An Adder or Multiplier takes the last two numbers made. Whatever is left over goes in by different sides.

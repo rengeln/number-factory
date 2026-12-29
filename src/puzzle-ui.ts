@@ -1,5 +1,5 @@
 // Puzzle Mode on screen. The shelf, the floor and the buttons for a chosen piece are the factory's: only what is said around them is different.
-import { NODES, Piece, labelOf, aboutOf } from './defs';
+import { NODES, Piece, labelOf, aboutOf, exact, wrongText } from './defs';
 import { ERAS, Painter } from './eras';
 import { GNode, Prize } from './game';
 import { LEVELS } from './levels';
@@ -8,7 +8,6 @@ import { Num, fmt, short } from './num';
 import { Progress, PuzzleGame, firstOf, setMode, storeProgress, wishOf, wishText } from './puzzle';
 import { sound } from './sound';
 import { $, SMALL, UI, burst, el, openSheet, put, turnTo } from './ui';
-import { exact, wrongText } from './view';
 
 const NAMES = { prime: 'a prime', square: 'a square number', triangle: 'a triangle number', palindrome: 'a palindrome' };
 /** Colours change as the puzzles get harder, and the last one has the golden ones. */

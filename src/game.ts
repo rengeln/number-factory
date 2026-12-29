@@ -1,7 +1,7 @@
 // Factory rules. Knows nothing about drawing or the page.
 import {
   Basic, CHUNK, COINS, E, S, Feature, THINGS, MIDDLE, N, NODES, NodeType, Rule, STEP, Special, TRACK, UPGRADES, UpgradeDef, W, distance, featureAt, goalFor, winsFor,
-  BOX_COINS, awayShare, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, opens, puzzleAt, puzzleNumber, pulseSeconds,
+  BOX_COINS, awayShare, chestCoins, insOf, isBasic, isSpecial, critChance, critGap, critPulses, landLess, landPrice, levelOf, outsOf, piecePrice, plantNeed, plantPower, powerOf, nextPrize, packOf, wanted, opens, puzzleAt, puzzleNumber, pulseSeconds,
 } from './defs';
 import { ACHIEVEMENTS, Facts, coinsFor, doneBy } from './achievements';
 import { Num, add, cmp, div, gt, gte, mul, sub } from './num';
@@ -41,8 +41,9 @@ export interface GNode {
   rule?: Rule;
   recipe?: string;
   want?: Num;
-  /** Puzzle Mode: it must be at least this. */
+  /** It must be at least this, and no more than this. */
   least?: Num;
+  most?: Num;
   tried?: Num;
 }
 /** What came out of a box: an upgrade's id, or a special piece. */
@@ -135,7 +136,7 @@ export class Game {
     if (type === 'box') this.setPuzzle(n, this.opened + this.count('box') - 1);
   }
 
-  setPuzzle(n: GNode, puzzle: number) { n.puzzle = puzzle; n.rule = n.recipe = n.want = undefined; Object.assign(n, puzzleAt(this.seed, puzzle)); }
+  setPuzzle(n: GNode, puzzle: number) { n.puzzle = puzzle; n.rule = n.recipe = n.want = n.least = n.most = undefined; Object.assign(n, puzzleAt(this.seed, puzzle)); }
 
   /** Adds a piece without paying or checking. Call solve() afterwards. */
   spawn(type: NodeType, cx: number, cy: number, spent: Num = 0n, rot = 0): GNode {
@@ -381,7 +382,7 @@ export class Game {
       n.outs = outsOf(n.type, this.up).map(turn);
       n.got = n.ins.map(() => null);
       n.feeds = n.outs.map(() => null);
-      if (n.recipe) n.want = puzzleNumber(n.recipe, this.up);
+      if (n.recipe) Object.assign(n, wanted(puzzleNumber(n.recipe, this.up)));
       n.made = null; n.useful = fixed(n); n.trick = undefined; n.power = 0; n.shares = n.stuck = n.boost = n.jam = false;
     }
     this.lay(at);

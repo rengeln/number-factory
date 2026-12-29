@@ -1,8 +1,8 @@
 // Draws the factory floor and turns touches into moves, turns and taps.
-import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, RULES, Wish } from './defs';
+import { Basic, CHUNK, NODES, NodeType, STEP, Special, insOf, labelOf, outsOf, plantNeed, signOf, wrongText } from './defs';
 import { GameEvent, Game, GNode, Prize } from './game';
 import { ERAS, Painter } from './eras';
-import { Num, cmp, commas, gte, short, sub, mul } from './num';
+import { Num, gte, short, mul } from './num';
 import { sound } from './sound';
 
 export type Selection = { kind: 'node'; id: number } | { kind: 'land'; x: number; y: number } | null;
@@ -19,13 +19,6 @@ export interface ViewHooks {
   inspect(n: GNode): void;
 }
 
-/** A puzzle number with every digit, unless it is too long to read. */
-export const exact = (v: Num) => (typeof v === 'bigint' && v < 10n ** 24n ? commas(v) : short(v));
-/** What is wrong with a number that didn't open a box. */
-export const wrongText = (n: GNode, got: Num, want = n.least ?? n.want!) => (n.rule && !RULES[n.rule].ok(got) ? RULES[n.rule].wrong : cmp(got, want) > 0 ? `${exact(sub(got, want))} too many` : `${exact(sub(want, got))} more!`);
-
-/** What a box wants, short enough for its sign. */
-export const signOf = (n: Wish) => (n.rule ? `${RULES[n.rule].label}${n.least === undefined ? '' : ` ${exact(n.least)}+`}` : n.least !== undefined ? `${exact(n.least)}+` : exact(n.want!));
 
 export const CELL = 112;
 const SIZE = 88, TAP = 9;
@@ -698,7 +691,7 @@ export class View {
   }
   /** The number a box wants, always in full, on a sign wide enough for it. */
   private plate(n: GNode) {
-    const c = this.ctx, b = this.bodies.get(n.id)!, t = signOf(n), size = t.length < 6 ? 24 : t.length > 9 && n.rule ? 16 : 20;
+    const c = this.ctx, b = this.bodies.get(n.id)!, t = signOf(n), size = t.length < 6 ? 24 : t.length > 9 && (n.rule || n.most !== undefined) ? 16 : 20;
     const w = Math.max(56, Math.min(CELL * 2.4, t.length * size * 0.62 + 22)), h = size * 1.3, y = b.y + 9; // clear of the ways in
     this.box(b.x - w / 2, y - h / 2, w, h, 10); c.fillStyle = n.trick ? '#1f8f5f' : '#fff'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
     this.text(t, b.x, y + 1, size, n.trick ? '#fff' : NODES.box.dark, w - 12);

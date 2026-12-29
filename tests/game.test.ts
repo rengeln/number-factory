@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import { labelOf, BASICS, EASY, MEDIUM, E, N, NODES, NodeType, S, SPECIALS, BOX_COUNT, RULES, Rule, TRACK, UPGRADES, W, distance, featureAt, goalFor, landPrice, plantNeed, plantPower, powerOf, nextPrize, packOf, primeBlock, awayShare, winsFor, puzzleNumber, spot, CHEST_PRIZES, Special, THINGS, value, critChance, critGap, critPulses, STEP, piecePrice } from '../src/defs';
-import { Big, Num, add, fmt, gt, gte, isPrime, pow, sub, tower } from '../src/num';
+import { opens, wanted, rangeText, signOf, wrongText, labelOf, BASICS, EASY, MEDIUM, E, N, NODES, NodeType, S, SPECIALS, BOX_COUNT, RULES, Rule, TRACK, UPGRADES, W, distance, featureAt, goalFor, landPrice, plantNeed, plantPower, powerOf, nextPrize, packOf, primeBlock, awayShare, winsFor, puzzleNumber, spot, CHEST_PRIZES, Special, THINGS, value, critChance, critGap, critPulses, STEP, piecePrice } from '../src/defs';
+import { Big, Num, add, div, fmt, gt, gte, isPrime, mul, num, pow, pow10, sub, tower } from '../src/num';
 import { Game } from '../src/game';
 import { fromText, toText } from '../src/save';
 import { ACHIEVEMENTS } from '../src/achievements';
@@ -410,6 +410,26 @@ test('older factories have criticals and the Pass-Thru if they got far enough fo
   const old = (lands: number, earned: string) => { const g = Game.fresh(1), c = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([x, y]) => g.feature(x, y) === 'chest').slice(0, lands).map(l => l.join()); return fromText(JSON.stringify({ ...JSON.parse(toText(g)), v: 24, earned, chunks: ['0,0', ...c], found: ['seven', 'copier'].slice(0, lands) })).game; };
   expect([old(0, '5'), old(0, '20'), old(1, '5'), old(2, '900')].map(g => [g.up('crit.chance'), g.isUnlocked('pass')])).toEqual([[0, false], [1, false], [1, false], [1, true]]);
   expect([old(1, '30').award('chest'), old(2, '900').award('chest')]).toEqual([{ piece: 'pass' }, { coins: 4 }]);
+});
+test('boxes that want a big number take anything that looks right, at every size', () => {
+  // The reported box: the number on the floor and the number wanted both said 20.2No, but were 3.35Sp apart
+  const g = Game.fresh(1), box = g.spawn('box', 4, 1), want = 20_200_000_000n * 10n ** 21n, off = 335n * 10n ** 22n;
+  Object.assign(box, wanted(want)); expect([signOf(box), rangeText(box), opens(box, want - off), opens(box, want + off)]).toEqual(['20–21No', 'between 20 and 21No', true, true]);
+  expect([opens(box, want * 95n / 100n), opens(box, want * 11n / 10n), wrongText(box, want / 2n), wrongText(box, want * 2n)]).toEqual([false, false, '9.9No more!', '19.4No too many']);
+  // Small numbers are shown in full, so they stay exact
+  expect([wanted(9999n), opens(wanted(9999n), 9998n), signOf(wanted(9999n))]).toEqual([{ want: 9999n, least: undefined, most: undefined }, false, '9,999']);
+  expect([12_345n, 99_500n, 2_020_000n, 10n ** 40n * 5n].map(n => signOf(wanted(n)))).toEqual(['12–13K', '99–100K', '2–2.1M', '5–5.1×10⁴⁰']);
+  // Whatever reads the same as an end of the range counts, and the number asked for always opens it
+  let seen = 0;
+  for (let zeros = 4; zeros < 400; zeros++) for (const lead of [1000n, 1009n, 2020n, 4999n, 9994n, 9999n]) {
+    const n = num(lead * 10n ** BigInt(zeros - 3)), w = wanted(n);
+    if (n === 1000n * 10n ** BigInt(zeros - 3) && zeros < 4) continue;
+    expect(opens(w, n)).toBe(true); expect(opens(w, add(w.most!, 1n))).toBe(true); expect(opens(w, mul(n, 2n))).toBe(false); expect(opens(w, div(n, 2n))).toBe(false); seen++;
+  }
+  expect(seen).toBeGreaterThan(2000);
+  const huge = pow10(5000); expect([opens(wanted(huge), huge), opens(wanted(huge), pow10(6000)), rangeText(wanted(huge)).startsWith('about ')]).toEqual([true, false, true]);
+  // In a real factory: upgrades change the range, and the recipe still opens the box
+  for (const l of [0, 5, 20, 52, 120]) for (const recipe of [...EASY, ...MEDIUM]) { const f = Game.fresh(2); f.ups = { 'generator.val': l, 'inc.val': l, 'stacker.val': l }; const b = f.spawn('box', 4, 1); b.recipe = recipe; f.solve(); expect(opens(b, puzzleNumber(recipe, f.up))).toBe(true); }
 });
 test('however big a jump, only one thing is won, and the next always takes more', () => {
   const g = Game.fresh(1), gen = only(g, 'generator');

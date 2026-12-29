@@ -1,7 +1,7 @@
 // The buttons, menus and messages around the factory floor.
 import { ACHIEVEMENTS, Achievement, Facts, PAGES, Page } from './achievements';
 import {
-  BASICS, Basic, Piece, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, RULES, winIds, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
+  BASICS, Basic, Piece, FOR_SALE, Group, NODES, SPECIALS, Special, THINGS, TRACK, UPGRADES, UpgradeDef, Win, aboutOf, awayShare, primeBlock, rangeText, exact, wrongText, RULES, winIds, hasLevel, isBasic, isSpecial, labelOf, levelOf, placeOf, plantNeed, powerOf, packOf, upgradeAbout,
 } from './defs';
 import { GOAL, eraOf, goalAfter } from './eras';
 import { Game, GNode, Prize } from './game';
@@ -10,7 +10,7 @@ import { Log, PLAYTEST_EMAIL, mailLink } from './log';
 import { fromText, toText } from './save';
 import { loadProgress, readProgress, setMode, storeProgress, writeProgress } from './puzzle';
 import { sound } from './sound';
-import { CALM, Tags, View, exact, wrongText } from './view';
+import { CALM, Tags, View } from './view';
 
 /** Which numbers show between pieces, remembered on this device. */
 const TAG_KEY = 'number-factory.tags';
@@ -488,7 +488,7 @@ export class UI {
     return b && b !== 'box' ? `Get your ${NODES[u.group as Basic].name}s to level ${b.level} first` : '';
   }
 
-  protected wants = (n: GNode) => (n.rule ? RULES[n.rule].about : `exactly ${exact(n.want!)}`);
+  protected wants = (n: GNode) => (n.most !== undefined ? rangeText(n) : n.rule ? RULES[n.rule].about : `exactly ${exact(n.want!)}`);
   /** Tapping a building says what it wants. */
   inspect = (n: GNode) => {
     const g = this.game;
@@ -497,7 +497,7 @@ export class UI {
     if (n.type === 'box') {
       const stuck = n.rule === 'prime' ? primeBlock(g.up, g.isUnlocked('round')) : 0;
       if (stuck) return this.toast(`Every number you make is in the ${stuck} times table, so it can't be prime! Level up a Generator or Incrementer`);
-      return this.toast(`This box wants ${this.wants(n)}${n.made ? `. ${exact(n.made)}? ${wrongText(n, n.made)}` : ''}`);
+      return this.toast(`This box wants ${this.wants(n)}${n.made ? `. ${n.most !== undefined ? short(n.made) : exact(n.made)}? ${wrongText(n, n.made)}` : ''}`);
     }
     const d = g.plantDistance(n);
     this.toast(n.power ? `Working! It gives ${n.power} ⚡` : `Send it a number, ${fmt(plantNeed(d, g.up))} or bigger, to get ${g.plantGives(n)} ⚡`);
